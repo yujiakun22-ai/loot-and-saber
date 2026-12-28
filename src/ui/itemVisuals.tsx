@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useMemo } from 'react';
 import { RARITY_CONFIG } from '../config/constants';
 import type {
   AffixEffectId,
@@ -9,7 +9,7 @@ import type {
   RoomType,
   WeaponArchetype,
 } from '../types';
-import { hexToCss } from '../utils/math';
+import { getGildedIconDataUrl } from './gildedIconBakery';
 
 /** Fallback descriptions for all 10 visual trigger affixes (DESIGN.md Section 5.2) */
 export const TRIGGER_AFFIX_DESCRIPTIONS: Readonly<Record<AffixEffectId, string>> = {
@@ -79,328 +79,424 @@ export const ROOM_TYPE_LABELS: Readonly<Record<RoomType, string>> = {
   endless_arena: '无尽深渊',
 };
 
+/**
+ * Heirloom I3 Recessed Vault Card Surface styling by rarity tier.
+ * Static high-contrast metallic bevels & warm velvet depth with ZERO animated box-shadow cost.
+ */
 export function getRarityCardStyle(rarity: RarityTier): React.CSSProperties {
-  const cfg = RARITY_CONFIG[rarity];
   if (rarity === 'darkgold') {
     return {
-      borderColor: '#e8a838',
+      borderColor: '#eab342',
       background:
-        'radial-gradient(circle at 24% 18%, rgba(251,191,36,0.24) 0%, transparent 52%), linear-gradient(155deg, rgba(124,45,18,0.62) 0%, rgba(24,15,11,0.96) 58%, rgba(180,83,9,0.28) 100%)',
+        'radial-gradient(circle at 50% 42%, rgba(251,191,36,0.28) 0%, rgba(124,45,18,0.44) 46%, rgba(18,11,8,0.98) 88%)',
       boxShadow:
-        '0 0 16px rgba(245,158,11,0.48), inset 0 1px 0 rgba(254,240,138,0.45), inset 0 -1px 0 rgba(74,24,8,0.85), inset 0 0 12px rgba(124,45,18,0.68)',
+        '0 0 14px rgba(245,158,11,0.42), inset 0 1px 0 rgba(254,243,199,0.52), inset 0 -1px 0 rgba(68,24,7,0.9), inset 0 0 14px rgba(146,64,14,0.62)',
     };
   }
 
-  const glowAlpha =
-    rarity === 'red'
-      ? 0.44
-      : rarity === 'orange'
-        ? 0.34
-        : rarity === 'purple'
-          ? 0.26
-          : rarity === 'blue'
-            ? 0.18
-            : 0.06;
+  if (rarity === 'red') {
+    return {
+      borderColor: '#d94854',
+      background:
+        'radial-gradient(circle at 50% 42%, rgba(244,63,94,0.28) 0%, rgba(92,15,24,0.48) 48%, rgba(16,9,10,0.98) 90%)',
+      boxShadow:
+        '0 0 12px rgba(244,63,94,0.34), inset 0 1px 0 rgba(254,205,211,0.34), inset 0 -1px 0 rgba(45,6,12,0.88), inset 0 0 12px rgba(127,29,29,0.52)',
+    };
+  }
 
-  const outerGlow =
-    glowAlpha > 0.1
-      ? `0 0 13px ${cfg.colorHex}${Math.round(glowAlpha * 255).toString(16).padStart(2, '0')}, `
-      : '';
+  if (rarity === 'orange') {
+    return {
+      borderColor: '#e08b36',
+      background:
+        'radial-gradient(circle at 50% 42%, rgba(251,146,60,0.26) 0%, rgba(112,48,14,0.42) 48%, rgba(18,11,8,0.98) 90%)',
+      boxShadow:
+        '0 0 11px rgba(251,146,60,0.3), inset 0 1px 0 rgba(254,240,138,0.34), inset 0 -1px 0 rgba(56,22,6,0.86), inset 0 0 12px rgba(124,45,18,0.46)',
+    };
+  }
 
+  if (rarity === 'purple') {
+    return {
+      borderColor: '#a876e8',
+      background:
+        'radial-gradient(circle at 50% 42%, rgba(192,132,252,0.24) 0%, rgba(59,23,98,0.46) 50%, rgba(15,10,20,0.98) 90%)',
+      boxShadow:
+        '0 0 10px rgba(192,132,252,0.24), inset 0 1px 0 rgba(233,213,255,0.28), inset 0 -1px 0 rgba(28,10,48,0.85), inset 0 0 11px rgba(76,29,149,0.45)',
+    };
+  }
+
+  if (rarity === 'blue') {
+    return {
+      borderColor: '#4e9fd1',
+      background:
+        'radial-gradient(circle at 50% 42%, rgba(56,189,248,0.2) 0%, rgba(18,46,74,0.48) 52%, rgba(12,16,22,0.98) 92%)',
+      boxShadow:
+        '0 0 8px rgba(56,189,248,0.18), inset 0 1px 0 rgba(186,230,253,0.24), inset 0 -1px 0 rgba(8,24,42,0.85), inset 0 0 10px rgba(12,74,110,0.42)',
+    };
+  }
+
+  const cfg = RARITY_CONFIG[rarity];
   return {
-    borderColor: `${cfg.colorHex}b8`,
-    background: `radial-gradient(circle at 22% 16%, ${cfg.colorHex}26 0%, transparent 55%), linear-gradient(155deg, ${cfg.colorHex}1c 0%, rgba(22,16,13,0.95) 55%, rgba(12,9,8,0.98) 100%)`,
-    boxShadow: `${outerGlow}inset 0 1px 0 rgba(247,222,154,0.2), inset 0 -1px 0 rgba(0,0,0,0.75), inset 0 0 10px rgba(0,0,0,0.52)`,
+    borderColor: rarity === 'green' ? 'rgba(74, 222, 128, 0.56)' : 'rgba(148, 163, 184, 0.42)',
+    background: `radial-gradient(circle at 50% 40%, ${cfg.colorHex}18 0%, rgba(22,17,14,0.96) 62%, rgba(12,9,8,0.99) 100%)`,
+    boxShadow:
+      'inset 0 1px 0 rgba(247,222,154,0.16), inset 0 -1px 0 rgba(0,0,0,0.8), inset 0 0 10px rgba(0,0,0,0.58)',
   };
 }
 
-interface ItemIconProps {
+/* ============================================================================
+ * I3 Gilded Relief Corner Filigree & Faceted Gem Frame (Row 3 Concept Sheet!)
+ * ============================================================================ */
+
+export interface I3RarityCornerFrameProps {
+  rarity: RarityTier;
+  /** xs = compact 40-56px sockets/bag cells, sm = 64px equip slots, md = large reveal cards */
+  size?: 'xs' | 'sm' | 'md';
+  className?: string;
+}
+
+interface CornerPalette {
+  metalLight: string;
+  metalMid: string;
+  metalDark: string;
+  gemBright: string;
+  gemMid: string;
+  gemDeep: string;
+  innerBorder: string;
+  hasGems: boolean;
+  isSpiked: boolean;
+  isMasterwork: boolean;
+}
+
+const I3_CORNER_PALETTES: Readonly<Record<RarityTier, CornerPalette>> = {
+  white: {
+    metalLight: '#cbd5e1',
+    metalMid: '#7d8898',
+    metalDark: '#272c35',
+    gemBright: '#e2e8f0',
+    gemMid: '#94a3b8',
+    gemDeep: '#475569',
+    innerBorder: 'rgba(203, 213, 225, 0.16)',
+    hasGems: false,
+    isSpiked: false,
+    isMasterwork: false,
+  },
+  green: {
+    metalLight: '#bbf7d0',
+    metalMid: '#5ea87a',
+    metalDark: '#1c3b29',
+    gemBright: '#dcfce7',
+    gemMid: '#4ade80',
+    gemDeep: '#166534',
+    innerBorder: 'rgba(74, 222, 128, 0.22)',
+    hasGems: false,
+    isSpiked: false,
+    isMasterwork: false,
+  },
+  blue: {
+    metalLight: '#dbeafe',
+    metalMid: '#7c93b0',
+    metalDark: '#1f2d42',
+    gemBright: '#e0f2fe',
+    gemMid: '#38bdf8',
+    gemDeep: '#1d4ed8',
+    innerBorder: 'rgba(125, 211, 252, 0.34)',
+    hasGems: true,
+    isSpiked: false,
+    isMasterwork: false,
+  },
+  purple: {
+    metalLight: '#f3e8ff',
+    metalMid: '#b597d4',
+    metalDark: '#3b215c',
+    gemBright: '#faf5ff',
+    gemMid: '#c084fc',
+    gemDeep: '#6b21a8',
+    innerBorder: 'rgba(216, 180, 254, 0.38)',
+    hasGems: true,
+    isSpiked: false,
+    isMasterwork: false,
+  },
+  orange: {
+    metalLight: '#fef08a',
+    metalMid: '#d99838',
+    metalDark: '#6b370d',
+    gemBright: '#fffbeb',
+    gemMid: '#fb923c',
+    gemDeep: '#9a3412',
+    innerBorder: 'rgba(251, 191, 36, 0.44)',
+    hasGems: true,
+    isSpiked: false,
+    isMasterwork: false,
+  },
+  red: {
+    metalLight: '#fde68a',
+    metalMid: '#c98834',
+    metalDark: '#4a1414',
+    gemBright: '#ffe4e6',
+    gemMid: '#f43f5e',
+    gemDeep: '#881337',
+    innerBorder: 'rgba(251, 113, 133, 0.48)',
+    hasGems: true,
+    isSpiked: true,
+    isMasterwork: false,
+  },
+  darkgold: {
+    metalLight: '#fffbeb',
+    metalMid: '#eab342',
+    metalDark: '#6e3c09',
+    gemBright: '#ffffff',
+    gemMid: '#fbbf24',
+    gemDeep: '#92400e',
+    innerBorder: 'rgba(253, 224, 71, 0.56)',
+    hasGems: true,
+    isSpiked: true,
+    isMasterwork: true,
+  },
+};
+
+const CORNER_SIZE_CLASS: Readonly<Record<'xs' | 'sm' | 'md', string>> = {
+  xs: 'h-3 w-3',
+  sm: 'h-4 w-4',
+  md: 'h-5 w-5',
+};
+
+const CornerBracketSvg: React.FC<{
+  pal: CornerPalette;
+  className: string;
+}> = React.memo(({ pal, className }) => {
+  if (!pal.hasGems) {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+        <path
+          d="M2 14V4.5C2 3.1 3.1 2 4.5 2H14"
+          stroke={pal.metalMid}
+          strokeWidth="2.1"
+          strokeLinecap="round"
+        />
+        <path
+          d="M4.5 9V4.5H9"
+          stroke={pal.metalLight}
+          strokeWidth="1.1"
+          strokeLinecap="round"
+          opacity="0.72"
+        />
+      </svg>
+    );
+  }
+
+  return (
+    <svg viewBox="0 0 28 28" fill="none" className={className} aria-hidden="true">
+      {/* Recessed dark iron corner backing */}
+      <path
+        d={
+          pal.isSpiked
+            ? 'M1 19V5L5 1H19L15 6H7.5L6 7.5V15L1 19Z'
+            : 'M1.5 18V5.5C1.5 3.3 3.3 1.5 5.5 1.5H18L14.5 5.5H7.2C6.2 5.5 5.5 6.2 5.5 7.2V14.5L1.5 18Z'
+        }
+        fill={pal.metalDark}
+        stroke={pal.metalMid}
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      {/* Top-left bright metallic filigree bevel & dragon-scroll curl */}
+      <path
+        d={
+          pal.isMasterwork
+            ? 'M2.5 16.5V5.2L5.2 2.5H16.5M8.5 12.5C9.2 9.5 10.5 8.8 13.5 8.5'
+            : 'M3 15V5.2L5.2 3H15'
+        }
+        stroke={pal.metalLight}
+        strokeWidth="1.35"
+        strokeLinecap="round"
+      />
+      {/* Faceted Corner Diamond Gemstone */}
+      <polygon
+        points="6.5,1.8 11.2,6.5 6.5,11.2 1.8,6.5"
+        fill={pal.gemMid}
+        stroke={pal.metalDark}
+        strokeWidth="1.1"
+        strokeLinejoin="round"
+      />
+      {/* Upper-left illuminated gem facet */}
+      <polygon points="6.5,2.6 10,6.5 6.5,6.5 3,6.5" fill={pal.gemBright} opacity="0.88" />
+      {/* Lower-right shaded gem facet */}
+      <polygon points="10,6.5 6.5,10.4 6.5,6.5" fill={pal.gemDeep} opacity="0.72" />
+      {/* Optical pinpoint glint */}
+      <circle cx="5.4" cy="5.3" r="1.05" fill="#ffffff" />
+      {pal.isMasterwork && (
+        <>
+          <circle cx="17.5" cy="4.2" r="1" fill="#fef08a" opacity="0.9" />
+          <circle cx="4.2" cy="17.5" r="1" fill="#fef08a" opacity="0.9" />
+        </>
+      )}
+    </svg>
+  );
+});
+CornerBracketSvg.displayName = 'CornerBracketSvg';
+
+const INNER_RADIUS_CLASS: Readonly<Record<'xs' | 'sm' | 'md', string>> = {
+  xs: 'rounded-[5px]',
+  sm: 'rounded-[7px]',
+  md: 'rounded-[9px]',
+};
+
+/**
+ * Lightweight pure-SVG I3 Gilded Relief Corner Filigree & Faceted Gemstone Frame
+ * matching Row 3 of the approved I3 concept sheet. Aspect-ratio independent & 120FPS safe!
+ */
+export const I3RarityCornerFrame: React.FC<I3RarityCornerFrameProps> = React.memo(
+  ({ rarity, size = 'sm', className = '' }) => {
+    const pal = I3_CORNER_PALETTES[rarity];
+    const cornerSize = CORNER_SIZE_CLASS[size];
+    const innerRadius = INNER_RADIUS_CLASS[size];
+    const showMidStuds = size === 'md' && pal.hasGems;
+
+    return (
+      <div
+        className={`pointer-events-none absolute inset-0 z-[5] overflow-hidden rounded-[inherit] ${className}`}
+        aria-hidden="true"
+      >
+        {/* Double-bevel recessed inner hairline */}
+        <span
+          className={`absolute inset-[3px] border ${innerRadius}`}
+          style={{ borderColor: pal.innerBorder }}
+        />
+
+        {/* 4 Mirrored Ornate Filigree + Faceted Gemstone Corners */}
+        <CornerBracketSvg pal={pal} className={`absolute top-0 left-0 ${cornerSize}`} />
+        <CornerBracketSvg
+          pal={pal}
+          className={`absolute top-0 right-0 -scale-x-100 ${cornerSize}`}
+        />
+        <CornerBracketSvg
+          pal={pal}
+          className={`absolute bottom-0 left-0 -scale-y-100 ${cornerSize}`}
+        />
+        <CornerBracketSvg
+          pal={pal}
+          className={`absolute right-0 bottom-0 -scale-x-100 -scale-y-100 ${cornerSize}`}
+        />
+
+        {/* Midpoint Faceted Jewel Studs for Medium/Large Cards (Blind Box Reveal / Dark Gold Showcase) */}
+        {showMidStuds && (
+          <>
+            <svg
+              viewBox="0 0 16 10"
+              className="absolute top-0 left-1/2 h-2.5 w-4 -translate-x-1/2"
+              aria-hidden="true"
+            >
+              <polygon
+                points="8,0.8 14.5,5 8,9.2 1.5,5"
+                fill={pal.gemMid}
+                stroke={pal.metalLight}
+                strokeWidth="1.1"
+              />
+              <polygon points="8,1.8 11.5,5 8,5 4.5,5" fill={pal.gemBright} opacity="0.88" />
+            </svg>
+            <svg
+              viewBox="0 0 16 10"
+              className="absolute bottom-0 left-1/2 h-2.5 w-4 -translate-x-1/2"
+              aria-hidden="true"
+            >
+              <polygon
+                points="8,0.8 14.5,5 8,9.2 1.5,5"
+                fill={pal.gemMid}
+                stroke={pal.metalLight}
+                strokeWidth="1.1"
+              />
+              <polygon points="8,1.8 11.5,5 8,5 4.5,5" fill={pal.gemBright} opacity="0.88" />
+            </svg>
+          </>
+        )}
+      </div>
+    );
+  },
+);
+I3RarityCornerFrame.displayName = 'I3RarityCornerFrame';
+
+/* ============================================================================
+ * High-DPI Cached I3 Gilded Relief Equipment Icon Component
+ * ============================================================================ */
+
+export interface ItemIconProps {
   slot: EquipSlot;
   weaponArchetype?: WeaponArchetype;
+  modelId?: string;
+  motif?: string;
+  rarity?: RarityTier;
+  setId?: DarkGoldSetId;
   primaryColor?: number;
   secondaryColor?: number;
   glowColor?: number;
   glowIntensity?: number;
+  isEmpty?: boolean;
   className?: string;
 }
 
-/** Crisp forged-metal SVG silhouette representing all 8 gear slots & 7 weapon archetypes */
+/**
+ * High-DPI 144x144 cached I3 Gilded Relief & Jeweled Cloisonné icon across all
+ * 8 equipment slots, 7 weapon archetypes, 9 motifs, and 66 modelIds.
+ * Backwards-compatible drop-in replacement with zero runtime SVG/CSS filter cost.
+ */
 export const ItemIconSvg: React.FC<ItemIconProps> = React.memo(
   ({
     slot,
     weaponArchetype,
+    modelId,
+    motif,
+    rarity,
+    setId,
     primaryColor = 0x94a3b8,
     secondaryColor = 0xe2e8f0,
     glowColor = 0x38bdf8,
     glowIntensity = 0,
+    isEmpty = false,
     className = 'h-7 w-7',
   }) => {
-    const uid = useId().replace(/:/g, '');
-    const bodyGrad = `ib-${uid}`;
-    const trimGrad = `it-${uid}`;
-    const haloGrad = `ih-${uid}`;
-
-    const p = hexToCss(primaryColor);
-    const s = hexToCss(secondaryColor);
-    const g = hexToCss(glowColor);
-    const hasGlow = glowIntensity >= 0.25;
-    const edgeColor = hasGlow ? g : s;
-
-    const defs = (
-      <>
-        <defs>
-          <linearGradient id={bodyGrad} x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#fff7df" stopOpacity="0.92" />
-            <stop offset="28%" stopColor={p} />
-            <stop offset="100%" stopColor="#1c1410" />
-          </linearGradient>
-          <linearGradient id={trimGrad} x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#fff3c4" />
-            <stop offset="50%" stopColor={s} />
-            <stop offset="100%" stopColor="#6e4b1f" />
-          </linearGradient>
-          {hasGlow && (
-            <radialGradient id={haloGrad} cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor={g} stopOpacity={Math.min(0.45, 0.2 + glowIntensity * 0.16)} />
-              <stop offset="100%" stopColor={g} stopOpacity="0" />
-            </radialGradient>
-          )}
-        </defs>
-        {hasGlow && <circle cx="16" cy="16" r="14" fill={`url(#${haloGrad})`} />}
-      </>
+    const src = useMemo(
+      () =>
+        getGildedIconDataUrl({
+          slot,
+          weaponArchetype,
+          modelId,
+          motif,
+          rarity,
+          setId,
+          primaryColor,
+          secondaryColor,
+          glowColor,
+          glowIntensity,
+          isEmpty,
+        }),
+      [
+        slot,
+        weaponArchetype,
+        modelId,
+        motif,
+        rarity,
+        setId,
+        primaryColor,
+        secondaryColor,
+        glowColor,
+        glowIntensity,
+        isEmpty,
+      ],
     );
 
-    if (slot === 'weapon') {
-      switch (weaponArchetype) {
-        case 'doublesaber':
-          return (
-            <svg viewBox="0 0 32 32" className={className}>
-              {defs}
-              <line x1="4.5" y1="27.5" x2="13" y2="19" stroke={g} strokeWidth="6" strokeLinecap="round" opacity={hasGlow ? 0.58 : 0.24} />
-              <line x1="19" y1="13" x2="27.5" y2="4.5" stroke={g} strokeWidth="6" strokeLinecap="round" opacity={hasGlow ? 0.58 : 0.24} />
-              <line x1="4.5" y1="27.5" x2="13" y2="19" stroke="#ffffff" strokeWidth="2.3" strokeLinecap="round" />
-              <line x1="19" y1="13" x2="27.5" y2="4.5" stroke="#ffffff" strokeWidth="2.3" strokeLinecap="round" />
-              <line x1="11.5" y1="20.5" x2="20.5" y2="11.5" stroke="#1b120d" strokeWidth="5.4" strokeLinecap="round" />
-              <line x1="11.8" y1="20.2" x2="20.2" y2="11.8" stroke={`url(#${trimGrad})`} strokeWidth="3.6" strokeLinecap="round" />
-              <circle cx="16" cy="16" r="2.4" fill={hasGlow ? g : p} stroke="#fff8e1" strokeWidth="0.9" />
-            </svg>
-          );
-        case 'greatsword':
-          return (
-            <svg viewBox="0 0 32 32" className={className}>
-              {defs}
-              <polygon
-                points="27.5,3.5 24.5,14.5 14.2,22.4 9.6,17.8 17.5,7.5"
-                fill={`url(#${bodyGrad})`}
-                stroke={edgeColor}
-                strokeWidth="1.4"
-                strokeLinejoin="round"
-              />
-              <line x1="25.6" y1="5.6" x2="12.8" y2="19.2" stroke="#fffbeb" strokeWidth="1.6" strokeLinecap="round" opacity="0.9" />
-              <path d="M7.5 15.2L16.8 24.5" stroke="#1d120b" strokeWidth="4.6" strokeLinecap="round" />
-              <path d="M7.8 15.5L16.5 24.2" stroke={`url(#${trimGrad})`} strokeWidth="2.9" strokeLinecap="round" />
-              <line x1="11.2" y1="20.8" x2="5.8" y2="26.2" stroke={`url(#${trimGrad})`} strokeWidth="2.7" strokeLinecap="round" />
-              <circle cx="12.2" cy="19.8" r="1.8" fill={hasGlow ? g : '#dc2626'} stroke="#fff3c4" strokeWidth="0.7" />
-              <circle cx="5.2" cy="26.8" r="1.9" fill={`url(#${trimGrad})`} stroke="#21140b" strokeWidth="0.8" />
-            </svg>
-          );
-        case 'hammer':
-          return (
-            <svg viewBox="0 0 32 32" className={className}>
-              {defs}
-              <line x1="6.5" y1="25.5" x2="21" y2="11" stroke="#1b120b" strokeWidth="4.6" strokeLinecap="round" />
-              <line x1="6.8" y1="25.2" x2="20.8" y2="11.2" stroke={`url(#${trimGrad})`} strokeWidth="2.8" strokeLinecap="round" />
-              <rect
-                x="13.5"
-                y="4.5"
-                width="13.5"
-                height="9.5"
-                rx="2"
-                transform="rotate(45 20.2 9.2)"
-                fill={`url(#${bodyGrad})`}
-                stroke={edgeColor}
-                strokeWidth="1.5"
-              />
-              <line x1="17.2" y1="6.4" x2="24.2" y2="13.4" stroke="#fffbeb" strokeWidth="1.3" opacity="0.75" />
-              <circle cx="6.2" cy="25.8" r="1.8" fill={`url(#${trimGrad})`} />
-            </svg>
-          );
-        case 'staff':
-          return (
-            <svg viewBox="0 0 32 32" className={className}>
-              {defs}
-              <line x1="6.5" y1="26.5" x2="20" y2="12" stroke="#1b120b" strokeWidth="4.2" strokeLinecap="round" />
-              <line x1="6.8" y1="26.2" x2="19.8" y2="12.2" stroke={`url(#${trimGrad})`} strokeWidth="2.5" strokeLinecap="round" />
-              <circle cx="23" cy="9" r="5.6" fill={hasGlow ? g : p} opacity="0.34" />
-              <path d="M17.2 9.8 Q22.5 16.5 27.6 10.6" fill="none" stroke={`url(#${trimGrad})`} strokeWidth="2.2" strokeLinecap="round" />
-              <circle cx="23" cy="9" r="3.6" fill={`url(#${bodyGrad})`} stroke="#fffbeb" strokeWidth="1.2" />
-              <circle cx="21.8" cy="7.8" r="1.1" fill="#ffffff" opacity="0.85" />
-            </svg>
-          );
-        case 'flyingsword':
-          return (
-            <svg viewBox="0 0 32 32" className={className}>
-              {defs}
-              <polygon points="15,5.5 9.6,16 7.5,14" fill={g} stroke="#fffbeb" strokeWidth="0.7" opacity="0.82" />
-              <polygon points="27.2,16.8 18,24.4 16,22.2" fill={g} stroke="#fffbeb" strokeWidth="0.7" opacity="0.82" />
-              <polygon
-                points="26.8,4.6 17.5,18.2 13.8,14.6"
-                fill={`url(#${bodyGrad})`}
-                stroke="#fffbeb"
-                strokeWidth="1.1"
-                strokeLinejoin="round"
-              />
-              <line x1="25" y1="6.6" x2="15.8" y2="16.2" stroke="#ffffff" strokeWidth="1.2" opacity="0.88" />
-              <line x1="12.4" y1="14.2" x2="17.8" y2="19.6" stroke={`url(#${trimGrad})`} strokeWidth="2.4" strokeLinecap="round" />
-              <line x1="14.2" y1="17.8" x2="9.4" y2="23.2" stroke={`url(#${trimGrad})`} strokeWidth="2.2" strokeLinecap="round" />
-            </svg>
-          );
-        case 'bow':
-          return (
-            <svg viewBox="0 0 32 32" className={className}>
-              {defs}
-              <path d="M9 5.5 Q24.5 16 9 26.5" fill="none" stroke="#1b120b" strokeWidth="4.6" strokeLinecap="round" />
-              <path d="M9 5.5 Q24.5 16 9 26.5" fill="none" stroke={`url(#${bodyGrad})`} strokeWidth="2.8" strokeLinecap="round" />
-              <line x1="9" y1="5.8" x2="9" y2="26.2" stroke={`url(#${trimGrad})`} strokeWidth="1.2" />
-              <line x1="7.8" y1="16" x2="26" y2="16" stroke={hasGlow ? g : '#fffbeb'} strokeWidth="2.1" strokeLinecap="round" />
-              <polygon points="28,16 22,12.6 23.4,16 22,19.4" fill="#ffffff" stroke={edgeColor} strokeWidth="0.6" />
-            </svg>
-          );
-        case 'saber':
-        default:
-          return (
-            <svg viewBox="0 0 32 32" className={className}>
-              {defs}
-              <line x1="12.8" y1="19.2" x2="26.5" y2="5.5" stroke={hasGlow ? g : p} strokeWidth="6" strokeLinecap="round" opacity={hasGlow ? 0.58 : 0.3} />
-              <line x1="12.8" y1="19.2" x2="26.5" y2="5.5" stroke={hasGlow ? '#ffffff' : p} strokeWidth="2.5" strokeLinecap="round" />
-              <line x1="8.8" y1="15.8" x2="16.2" y2="23.2" stroke="#1b120b" strokeWidth="4.4" strokeLinecap="round" />
-              <line x1="9" y1="16" x2="16" y2="23" stroke={`url(#${trimGrad})`} strokeWidth="2.6" strokeLinecap="round" />
-              <line x1="12" y1="20" x2="6.6" y2="25.4" stroke={`url(#${trimGrad})`} strokeWidth="3" strokeLinecap="round" />
-              <circle cx="12.4" cy="19.6" r="1.4" fill={hasGlow ? g : '#f59e0b'} />
-            </svg>
-          );
-      }
+    if (!src) {
+      return <span className={`inline-block shrink-0 ${className}`} aria-hidden="true" />;
     }
 
-    switch (slot) {
-      case 'offhand':
-        return (
-          <svg viewBox="0 0 32 32" className={className}>
-            {defs}
-            <path
-              d="M16 3.5 L26.2 7.8 V15.8 C26.2 22.2 21.2 26.4 16 28.5 C10.8 26.4 5.8 22.2 5.8 15.8 V7.8 Z"
-              fill={`url(#${bodyGrad})`}
-              stroke={edgeColor}
-              strokeWidth="1.9"
-              strokeLinejoin="round"
-            />
-            <path d="M16 6.8 V25.2 M9.5 14 H22.5" stroke={`url(#${trimGrad})`} strokeWidth="1.6" opacity="0.88" />
-            <polygon points="16,10.5 19.2,14 16,17.8 12.8,14" fill={hasGlow ? g : '#fff3c4'} stroke="#23140b" strokeWidth="0.8" />
-          </svg>
-        );
-      case 'helmet':
-        return (
-          <svg viewBox="0 0 32 32" className={className}>
-            {defs}
-            <path d="M7.2 12.2 L3.4 5.4 L10.6 8.8 M24.8 12.2 L28.6 5.4 L21.4 8.8" fill={`url(#${trimGrad})`} stroke="#20130a" strokeWidth="0.9" strokeLinejoin="round" />
-            <path
-              d="M7 18 C7 9.8 11 5.8 16 5.8 C21 5.8 25 9.8 25 18 V24.5 H20.8 V20.2 H11.2 V24.5 H7 Z"
-              fill={`url(#${bodyGrad})`}
-              stroke={edgeColor}
-              strokeWidth="1.6"
-              strokeLinejoin="round"
-            />
-            <line x1="16" y1="6.5" x2="16" y2="14" stroke="#fff8e1" strokeWidth="1.4" opacity="0.7" />
-            <rect x="9.8" y="14.2" width="12.4" height="3.2" rx="1.2" fill={hasGlow ? g : '#120d0a'} stroke={`url(#${trimGrad})`} strokeWidth="0.8" />
-          </svg>
-        );
-      case 'armor':
-        return (
-          <svg viewBox="0 0 32 32" className={className}>
-            {defs}
-            <path
-              d="M10 5.5 L16 8.8 L22 5.5 L27.5 10.8 L24.2 16.2 L22 14.2 V26.5 H10 V14.2 L7.8 16.2 L4.5 10.8 Z"
-              fill={`url(#${bodyGrad})`}
-              stroke={edgeColor}
-              strokeWidth="1.65"
-              strokeLinejoin="round"
-            />
-            <path d="M10.5 12.5 L16 14.8 L21.5 12.5" fill="none" stroke={`url(#${trimGrad})`} strokeWidth="1.4" />
-            <polygon points="16,12 19.2,16.2 16,20.5 12.8,16.2" fill={hasGlow ? g : s} stroke="#fff8e1" strokeWidth="0.8" />
-            <line x1="11.5" y1="22.8" x2="20.5" y2="22.8" stroke={`url(#${trimGrad})`} strokeWidth="1.5" />
-          </svg>
-        );
-      case 'boots':
-        return (
-          <svg viewBox="0 0 32 32" className={className}>
-            {defs}
-            <path
-              d="M8.8 5.5 H17.4 V17.6 L24.4 19.8 C26.4 20.8 26.4 25.4 23.2 25.4 H7.8 V20.2 L8.8 18 Z"
-              fill={`url(#${bodyGrad})`}
-              stroke={edgeColor}
-              strokeWidth="1.65"
-              strokeLinejoin="round"
-            />
-            <line x1="9" y1="11.5" x2="17.2" y2="11.5" stroke={`url(#${trimGrad})`} strokeWidth="2" />
-            <line x1="9.2" y1="16.2" x2="17" y2="16.2" stroke="#fff8e1" strokeWidth="1" opacity="0.65" />
-            <line x1="8.4" y1="23.2" x2="24.2" y2="23.2" stroke={`url(#${trimGrad})`} strokeWidth="1.4" />
-          </svg>
-        );
-      case 'wings':
-        return (
-          <svg viewBox="0 0 32 32" className={className}>
-            {defs}
-            <path
-              d="M15 16 C11 8.5 5 6.5 2.8 9.8 C4 14 7 16 4.8 19.4 C7 21.6 11.2 21.4 15 19.2"
-              fill={`url(#${bodyGrad})`}
-              stroke={edgeColor}
-              strokeWidth="1.45"
-              strokeLinejoin="round"
-            />
-            <path
-              d="M17 16 C21 8.5 27 6.5 29.2 9.8 C28 14 25 16 27.2 19.4 C25 21.6 20.8 21.4 17 19.2"
-              fill={`url(#${bodyGrad})`}
-              stroke={edgeColor}
-              strokeWidth="1.45"
-              strokeLinejoin="round"
-            />
-            <path d="M6.5 11.8L13.2 16.5M25.5 11.8L18.8 16.5" stroke="#fff8e1" strokeWidth="1" opacity="0.7" />
-            <circle cx="16" cy="17.2" r="2.4" fill={`url(#${trimGrad})`} stroke="#21140b" strokeWidth="0.9" />
-          </svg>
-        );
-      case 'ring':
-        return (
-          <svg viewBox="0 0 32 32" className={className}>
-            {defs}
-            <circle cx="16" cy="18.2" r="8" fill="none" stroke="#1e130b" strokeWidth="4.6" />
-            <circle cx="16" cy="18.2" r="8" fill="none" stroke={`url(#${trimGrad})`} strokeWidth="3.1" />
-            <polygon
-              points="16,4.6 21.5,9.8 16,14.4 10.5,9.8"
-              fill={hasGlow ? g : `url(#${bodyGrad})`}
-              stroke="#fffbeb"
-              strokeWidth="1.15"
-              strokeLinejoin="round"
-            />
-            <polygon points="16,6.6 18.6,9.8 16,12.2 13.4,9.8" fill="#ffffff" opacity="0.45" />
-          </svg>
-        );
-      case 'necklace':
-        return (
-          <svg viewBox="0 0 32 32" className={className}>
-            {defs}
-            <path d="M6.5 7.5 Q16 20.5 25.5 7.5" fill="none" stroke="#1e130b" strokeWidth="3.6" strokeLinecap="round" />
-            <path d="M6.5 7.5 Q16 20.5 25.5 7.5" fill="none" stroke={`url(#${trimGrad})`} strokeWidth="2.1" strokeLinecap="round" />
-            <polygon
-              points="16,13.4 21.4,20.8 16,27.4 10.6,20.8"
-              fill={hasGlow ? g : `url(#${bodyGrad})`}
-              stroke="#fffbeb"
-              strokeWidth="1.2"
-              strokeLinejoin="round"
-            />
-            <polygon points="16,16 18.6,20.8 16,24.6 13.4,20.8" fill="#ffffff" opacity="0.45" />
-          </svg>
-        );
-    }
+    return (
+      <img
+        src={src}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        decoding="async"
+        className={`pointer-events-none select-none object-contain ${className}`}
+      />
+    );
   },
 );
 
@@ -410,9 +506,14 @@ export function itemToIconProps(item: ItemInstance): Omit<ItemIconProps, 'classN
   return {
     slot: item.slot,
     weaponArchetype: item.weaponArchetype,
+    modelId: item.visual.modelId,
+    motif: item.visual.motif,
+    rarity: item.rarity,
+    setId: item.setId,
     primaryColor: item.visual.primaryColor,
     secondaryColor: item.visual.secondaryColor,
     glowColor: item.visual.glowColor,
     glowIntensity: item.visual.glowIntensity,
+    isEmpty: false,
   };
 }

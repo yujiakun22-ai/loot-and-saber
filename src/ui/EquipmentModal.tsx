@@ -22,7 +22,12 @@ import {
   GildedPanel,
 } from './gildedChrome';
 import { ItemTooltip } from './ItemTooltip';
-import { ItemIconSvg, getRarityCardStyle, itemToIconProps } from './itemVisuals';
+import {
+  I3RarityCornerFrame,
+  ItemIconSvg,
+  getRarityCardStyle,
+  itemToIconProps,
+} from './itemVisuals';
 
 export type PaperDollPortraitRenderer = (
   canvas: HTMLCanvasElement,
@@ -248,17 +253,12 @@ export const EquipmentModal: React.FC<EquipmentModalProps> = React.memo(
           }`}
           style={item ? getRarityCardStyle(item.rarity) : undefined}
         >
-          {/* Subtle inner beveled socket corners */}
-          <span
-            className="pointer-events-none absolute inset-[3px] rounded-[8px] border border-[#f7de9a]/10"
-            aria-hidden="true"
-          />
-
           {item ? (
             <>
-              <ItemIconSvg {...itemToIconProps(item)} className="relative z-10 h-8 w-8" />
+              <I3RarityCornerFrame rarity={item.rarity} size="sm" />
+              <ItemIconSvg {...itemToIconProps(item)} className="relative z-10 h-11 w-11" />
               <span
-                className="relative z-10 max-w-[56px] truncate text-[9.5px] font-extrabold drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]"
+                className="relative z-10 -mt-1 max-w-[56px] truncate text-[9.5px] leading-tight font-extrabold drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]"
                 style={{
                   color: isDarkGold ? '#fde68a' : RARITY_CONFIG[item.rarity].colorHex,
                 }}
@@ -268,14 +268,16 @@ export const EquipmentModal: React.FC<EquipmentModalProps> = React.memo(
             </>
           ) : (
             <>
+              <span
+                className="pointer-events-none absolute inset-[3px] rounded-[8px] border border-[#f7de9a]/10"
+                aria-hidden="true"
+              />
               <ItemIconSvg
                 slot={slot}
-                primaryColor={0x5c4936}
-                secondaryColor={0x8a6f4d}
-                glowIntensity={0}
-                className="h-6 w-6 opacity-50 transition group-hover:opacity-75"
+                isEmpty
+                className="relative z-10 h-9 w-9 opacity-75 transition group-hover:opacity-95"
               />
-              <span className="mt-0.5 text-[9.5px] font-semibold text-[#87745d]">
+              <span className="-mt-0.5 text-[9.5px] leading-tight font-semibold text-[#87745d]">
                 {SLOT_LABELS[slot].split(' ')[0]}
               </span>
             </>
@@ -641,28 +643,29 @@ export const EquipmentModal: React.FC<EquipmentModalProps> = React.memo(
                       }`}
                       style={getRarityCardStyle(item.rarity)}
                     >
-                      <ItemIconSvg {...itemToIconProps(item)} className="h-7 w-7" />
+                      <I3RarityCornerFrame rarity={item.rarity} size="xs" />
+                      <ItemIconSvg {...itemToIconProps(item)} className="relative z-10 h-9 w-9" />
 
                       {/* Crisp SVG Power Comparison Indicator */}
                       {diff > 0 ? (
-                        <span className="absolute top-0.5 left-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-sm bg-emerald-950/80 text-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.55)]">
+                        <span className="absolute top-0.5 left-0.5 z-20 flex h-3.5 w-3.5 items-center justify-center rounded-sm bg-emerald-950/85 text-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.55)]">
                           <MiniChevron up className="h-2.5 w-2.5" />
                         </span>
                       ) : diff < 0 ? (
-                        <span className="absolute top-0.5 left-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-sm bg-rose-950/75 text-rose-400">
+                        <span className="absolute top-0.5 left-0.5 z-20 flex h-3.5 w-3.5 items-center justify-center rounded-sm bg-rose-950/80 text-rose-400">
                           <MiniChevron up={false} className="h-2.5 w-2.5" />
                         </span>
                       ) : null}
 
                       {/* Dark Gold Set Medallion Tag */}
                       {item.setId && (
-                        <span className="absolute top-0.5 right-0.5 rounded border border-amber-300/60 bg-[linear-gradient(180deg,#b45309_0%,#78350f_100%)] px-1 text-[8.5px] leading-tight font-black text-[#fef3c7] shadow">
+                        <span className="absolute top-0.5 right-0.5 z-20 rounded border border-amber-300/60 bg-[linear-gradient(180deg,#b45309_0%,#78350f_100%)] px-1 text-[8.5px] leading-tight font-black text-[#fef3c7] shadow">
                           套
                         </span>
                       )}
 
                       {/* Slot Footer */}
-                      <span className="mt-0.5 max-w-full truncate text-[9px] leading-none font-semibold text-[#ede0c5]/90 drop-shadow-[0_1px_1px_rgba(0,0,0,0.95)]">
+                      <span className="relative z-10 -mt-0.5 max-w-full truncate text-[9px] leading-none font-semibold text-[#ede0c5]/90 drop-shadow-[0_1px_1px_rgba(0,0,0,0.95)]">
                         {SLOT_LABELS[item.slot].slice(0, 2)}
                       </span>
                     </button>

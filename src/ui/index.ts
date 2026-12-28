@@ -16,7 +16,14 @@ export type {
 } from './TownModals';
 export { SettingsSaveModal } from './SettingsSaveModal';
 export type { SettingsSaveModalProps, VfxQualityMode } from './SettingsSaveModal';
-export { ItemIconSvg, itemToIconProps, getRarityCardStyle, ROOM_TYPE_LABELS } from './itemVisuals';
+export {
+  ItemIconSvg,
+  I3RarityCornerFrame,
+  itemToIconProps,
+  getRarityCardStyle,
+  ROOM_TYPE_LABELS,
+} from './itemVisuals';
+export type { ItemIconProps, I3RarityCornerFrameProps } from './itemVisuals';
 export {
   GildedIcon,
   GildedCornerOrnament,

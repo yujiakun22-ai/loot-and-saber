@@ -1,4 +1,4 @@
-import { Container, Graphics, Sprite } from 'pixi.js';
+import { Container, Graphics, Sprite, Texture } from 'pixi.js';
 import {
   DARKGOLD_SET_META,
   PAPER_DOLL_LAYERS,
@@ -16,19 +16,102 @@ import type {
 } from '../types';
 import { clamp, damp, easeOutCubic, hexToCss, TWO_PI } from '../utils/math';
 import type { GlowTextureAtlas } from './GlowTextures';
+import {
+  getBakedOffhandRelic,
+  getBakedWeaponRelic,
+  getBakedWingRelic,
+  type BakedRelicLayer,
+  type OffhandBakeKind,
+  type WeaponBakeParams,
+  type WingBakeKind,
+} from './JeweledRelicTextures';
 
 /* ============================================================================
- * Dark Gilded Forge Palette Constants (Proposal 1: 暗黑铸金 · 史诗浮雕风)
+ * Dark Gilded & W3 Jeweled Filigree Palette Constants (宝石琉璃雕花风)
  * ============================================================================ */
 
 const INK_DARK = 0x0b0811;
 const INK_WARM = 0x1b0d09;
 const GOLD_BRIGHT = 0xfef08a;
+const GOLD_PALE = 0xfff5d6;
+const GOLD_ANTIQUE = 0xd9a74a;
 const GOLD_RICH = 0xf59e0b;
-const GOLD_DEEP = 0x92400e;
-const BONE_IVORY = 0xf5deb3;
+const GOLD_DEEP = 0x7c4a12;
 const MAGMA_CORE = 0xfff8dc;
 const MAGMA_ORANGE = 0xff6b1a;
+const RUBY_DEEP = 0x9f1239;
+const RUBY_BRIGHT = 0xfb7185;
+const SAPPHIRE_DEEP = 0x1d4ed8;
+const SAPPHIRE_BRIGHT = 0x7dd3fc;
+const JADE_DEEP = 0x0f766e;
+const JADE_BRIGHT = 0x99f6e4;
+
+/** Draws a crisp W3 faceted jewel in an antique-gold bezel onto PixiJS Graphics */
+function drawFacetedGemPixi(
+  g: Graphics,
+  x: number,
+  y: number,
+  rx: number,
+  ry: number,
+  deepCol: number,
+  midCol: number,
+  brightCol: number,
+  rimCol = GOLD_ANTIQUE,
+): void {
+  // Antique-gold bezel rim
+  g.poly([x, y - ry - 1.0, x + rx + 1.0, y, x, y + ry + 1.0, x - rx - 1.0, y])
+    .fill({ color: rimCol })
+    .stroke({ color: INK_WARM, width: 0.9 });
+  // Deep shadow base facet
+  g.poly([x, y - ry, x + rx, y, x, y + ry, x - rx, y])
+    .fill({ color: deepCol });
+  // Mid glowing body
+  g.poly([x, y - ry * 0.85, x + rx * 0.82, y - ry * 0.05, x, y + ry * 0.55, x - rx * 0.82, y - ry * 0.05])
+    .fill({ color: midCol });
+  // Upper-left specular crown facet
+  g.poly([x, y - ry * 0.82, x + rx * 0.16, y - ry * 0.12, x - rx * 0.62, y - ry * 0.08])
+    .fill({ color: brightCol, alpha: 0.92 });
+  // Pinpoint crystal glint
+  g.circle(x - rx * 0.24, y - ry * 0.34, Math.max(0.75, Math.min(rx, ry) * 0.24))
+    .fill({ color: 0xffffff, alpha: 0.98 });
+}
+
+/** Draws a crisp W3 faceted jewel in an antique-gold bezel onto 2D Canvas */
+function drawFacetedGem2d(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  rx: number,
+  ry: number,
+  deepCss: string,
+  midCss: string,
+  brightCss: string,
+  rimCss = '#d9a74a',
+): void {
+  poly2d(ctx, [x, y - ry - 1.0, x + rx + 1.0, y, x, y + ry + 1.0, x - rx - 1.0, y]);
+  ctx.fillStyle = rimCss;
+  ctx.fill();
+  ctx.strokeStyle = '#1b0d09';
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+
+  poly2d(ctx, [x, y - ry, x + rx, y, x, y + ry, x - rx, y]);
+  ctx.fillStyle = deepCss;
+  ctx.fill();
+
+  poly2d(ctx, [x, y - ry * 0.85, x + rx * 0.82, y - ry * 0.05, x, y + ry * 0.55, x - rx * 0.82, y - ry * 0.05]);
+  ctx.fillStyle = midCss;
+  ctx.fill();
+
+  poly2d(ctx, [x, y - ry * 0.82, x + rx * 0.16, y - ry * 0.12, x - rx * 0.62, y - ry * 0.08]);
+  ctx.fillStyle = brightCss;
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(x - rx * 0.24, y - ry * 0.34, Math.max(0.75, Math.min(rx, ry) * 0.24), 0, TWO_PI);
+  ctx.fill();
+}
 
 /* ============================================================================
  * Shared Style Resolution (used identically by PixiJS PaperDoll & 2D Portrait)
@@ -405,8 +488,124 @@ interface AmbientMote {
   baseY: number;
 }
 
+interface PooledGlintSlot {
+  sprite: Sprite;
+  active: boolean;
+  baseScale: number;
+  phase: number;
+  speed: number;
+}
+
 const AMBIENT_MOTE_COUNT = 10;
 const NECKLACE_MOTE_COUNT = 4;
+const WEAPON_GLINT_POOL_SIZE = 4;
+const WING_SIDE_GLINT_POOL_SIZE = 2;
+const LOTUS_HALO_GLINT_POOL_SIZE = 4;
+const OFFHAND_GLINT_POOL_SIZE = 2;
+
+function buildWeaponBakeParams(v: ResolvedDollVisuals): WeaponBakeParams {
+  const w = v.weapon;
+  let motif = w?.visual.motif ?? '';
+  if (!motif && w?.setId) motif = w.setId;
+  if (!motif) {
+    if (v.isDragonGreatsword) motif = 'dragon';
+    else if (v.isScytheWeapon) motif = 'scythe';
+    else if (v.isGreedSaber) motif = 'greed';
+    else if (v.isAsgardHammer) motif = 'thunder';
+    else if (v.isCelestialBlade) motif = 'lotus';
+  }
+  return {
+    archetype: v.weaponArchetype,
+    motif,
+    modelId: w?.visual.modelId ?? '',
+    primaryColor: v.weaponPrimary,
+    secondaryColor: v.weaponSecondary,
+    glowColor: v.weaponGlowColor,
+    glowIntensity: v.weaponGlow,
+    rarityRank: w ? RARITY_RANK[w.rarity] : 0,
+    isPlasma: v.isPlasmaBlade,
+    lengthScale: v.weaponLengthScale,
+  };
+}
+
+function applyBakedLayerToSprite(
+  sprite: Sprite,
+  layer: BakedRelicLayer,
+): { sx: number; sy: number } {
+  sprite.texture = layer.texture;
+  sprite.anchor.set(layer.anchorX, layer.anchorY);
+  const sx = layer.worldWidth / Math.max(1, layer.texture.width);
+  const sy = layer.worldHeight / Math.max(1, layer.texture.height);
+  sprite.scale.set(sx, sy);
+  sprite.visible = layer.width > 2 || layer.height > 2;
+  return { sx, sy };
+}
+
+function createGlintPool(
+  parent: Container,
+  atlas: GlowTextureAtlas,
+  count: number,
+  seedOffset: number,
+): PooledGlintSlot[] {
+  const slots: PooledGlintSlot[] = [];
+  for (let i = 0; i < count; i++) {
+    const sprite = new Sprite(atlas.star);
+    sprite.anchor.set(0.5);
+    sprite.blendMode = 'add';
+    sprite.visible = false;
+    parent.addChild(sprite);
+    slots.push({
+      sprite,
+      active: false,
+      baseScale: 0.16,
+      phase: seedOffset + i * 1.73,
+      speed: 3.0 + (i % 3) * 0.72,
+    });
+  }
+  return slots;
+}
+
+function populateGlintPool(
+  slots: readonly PooledGlintSlot[],
+  points: readonly { x: number; y: number; color: number; scale: number }[],
+): void {
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    if (i < points.length) {
+      const pt = points[i];
+      slot.active = true;
+      slot.baseScale = clamp(pt.scale, 0.45, 1.35) * 0.135;
+      slot.sprite.position.set(pt.x, pt.y);
+      slot.sprite.tint = pt.color;
+      slot.sprite.scale.set(slot.baseScale);
+      slot.sprite.visible = true;
+    } else {
+      slot.active = false;
+      slot.sprite.visible = false;
+    }
+  }
+}
+
+function animateGlintPool(
+  slots: readonly PooledGlintSlot[],
+  elapsedSec: number,
+  boost = 1,
+): void {
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    if (!slot.active) {
+      slot.sprite.visible = false;
+      continue;
+    }
+    const wave = 0.5 + 0.5 * Math.sin(elapsedSec * slot.speed + slot.phase);
+    const twinkle = wave * wave;
+    slot.sprite.visible = true;
+    slot.sprite.alpha = clamp((0.22 + 0.64 * twinkle) * boost, 0, 0.92);
+    const sc = slot.baseScale * (0.68 + 0.46 * twinkle) * Math.min(1.18, boost);
+    slot.sprite.scale.set(sc);
+    slot.sprite.rotation = Math.sin(elapsedSec * 1.15 + slot.phase) * 0.34;
+  }
+}
 
 export class PaperDoll {
   readonly container = new Container();
@@ -431,22 +630,41 @@ export class PaperDoll {
   private readonly groundRuneRing: Sprite;
   private readonly groundRuneGlow: Sprite;
 
-  // Layer 1 nodes (6pc Back Spirit + Left & Right animated wing halves + center halo/cape)
+  // Layer 1 nodes (6pc Back Spirit + W3 Baked Articulated Wings & Lotus Bagua Halo)
   private readonly setBackSpiritPivot = new Container();
   private readonly setBackSpiritGlow: Sprite;
   private readonly setBackSpiritGfx = new Graphics();
   private readonly wingLeftPivot = new Container();
   private readonly wingRightPivot = new Container();
-  private readonly wingCenterPivot = new Container();
-  private readonly wingLeftGfx = new Graphics();
-  private readonly wingRightGfx = new Graphics();
-  private readonly wingCenterGfx = new Graphics();
+  private readonly lotusHaloPivot = new Container();
+  private readonly wingLeftBaseSprite = new Sprite(Texture.EMPTY);
+  private readonly wingLeftBloomSprite = new Sprite(Texture.EMPTY);
+  private readonly wingRightBaseSprite = new Sprite(Texture.EMPTY);
+  private readonly wingRightBloomSprite = new Sprite(Texture.EMPTY);
+  private readonly lotusHaloBaseSprite = new Sprite(Texture.EMPTY);
+  private readonly lotusHaloBloomSprite = new Sprite(Texture.EMPTY);
+  private readonly wingLeftGlints: PooledGlintSlot[];
+  private readonly wingRightGlints: PooledGlintSlot[];
+  private readonly lotusHaloGlints: PooledGlintSlot[];
   private readonly wingGlowSprite: Sprite;
+  private wingLeftBloomScaleX = 1;
+  private wingLeftBloomScaleY = 1;
+  private wingRightBloomScaleX = 1;
+  private wingRightBloomScaleY = 1;
+  private lotusHaloBloomScaleX = 1;
+  private lotusHaloBloomScaleY = 1;
+  private wingIsHalo = false;
+  private wingGlowStrength = 0;
 
-  // Layer 2 nodes (Offhand)
+  // Layer 2 nodes (W3 Baked Jeweled Offhand)
   private readonly offhandPivot = new Container();
-  private readonly offhandGfx = new Graphics();
+  private readonly offhandBaseSprite = new Sprite(Texture.EMPTY);
+  private readonly offhandBloomSprite = new Sprite(Texture.EMPTY);
+  private readonly offhandGlints: PooledGlintSlot[];
   private readonly offhandGlow: Sprite;
+  private offhandBloomScaleX = 1;
+  private offhandBloomScaleY = 1;
+  private offhandGlowStrength = 0;
 
   // Layer 3 nodes (Articulated Left & Right chibi legs/boots)
   private readonly leftLegPivot = new Container();
@@ -469,11 +687,13 @@ export class PaperDoll {
   private readonly eyeGlowGfx = new Graphics();
   private readonly helmetAuraGlow: Sprite;
 
-  // Layer 6 nodes (Main Weapon Pivot + Plasma/Molten Additive Aura)
+  // Layer 6 nodes (W3 Baked Jeweled Filigree Weapon + Additive Optical Bloom + Twinkling Star Glints)
   private readonly weaponPivot = new Container();
-  private readonly weaponGfx = new Graphics();
-  private readonly weaponGlowA: Sprite;
-  private readonly weaponGlowB: Sprite;
+  private readonly weaponBaseSprite = new Sprite(Texture.EMPTY);
+  private readonly weaponBloomSprite = new Sprite(Texture.EMPTY);
+  private readonly weaponGlints: PooledGlintSlot[];
+  private weaponBloomScaleX = 1;
+  private weaponBloomScaleY = 1;
 
   // Layer 7 nodes (Additive VFX: Ambient sparks, Orbiting necklace motes, Set evolution auras, Awakening)
   private readonly setAuraGfx = new Graphics();
@@ -554,7 +774,7 @@ export class PaperDoll {
       this.groundShadow,
     );
 
-    // --- Layer 1 setup (6pc Back Spirit + Wings / Cape) ---
+    // --- Layer 1 setup (6pc Back Spirit + W3 Baked Articulated Wings / Lotus Bagua Halo) ---
     this.setBackSpiritPivot.position.set(0, -38);
     this.setBackSpiritGlow = new Sprite(atlas.softGlow);
     this.setBackSpiritGlow.anchor.set(0.5);
@@ -571,28 +791,46 @@ export class PaperDoll {
     this.wingGlowSprite.position.set(0, -32);
     this.wingGlowSprite.visible = false;
 
+    this.wingLeftBaseSprite.visible = false;
+    this.wingLeftBloomSprite.blendMode = 'add';
+    this.wingLeftBloomSprite.visible = false;
+    this.wingRightBaseSprite.visible = false;
+    this.wingRightBloomSprite.blendMode = 'add';
+    this.wingRightBloomSprite.visible = false;
+    this.lotusHaloBaseSprite.visible = false;
+    this.lotusHaloBloomSprite.blendMode = 'add';
+    this.lotusHaloBloomSprite.visible = false;
+
     this.wingLeftPivot.position.set(-6, -32);
     this.wingRightPivot.position.set(6, -32);
-    this.wingCenterPivot.position.set(0, -34);
-    this.wingLeftPivot.addChild(this.wingLeftGfx);
-    this.wingRightPivot.addChild(this.wingRightGfx);
-    this.wingCenterPivot.addChild(this.wingCenterGfx);
+    this.lotusHaloPivot.position.set(0, -35);
+    this.wingLeftPivot.addChild(this.wingLeftBaseSprite, this.wingLeftBloomSprite);
+    this.wingRightPivot.addChild(this.wingRightBaseSprite, this.wingRightBloomSprite);
+    this.lotusHaloPivot.addChild(this.lotusHaloBaseSprite, this.lotusHaloBloomSprite);
+
+    this.wingLeftGlints = createGlintPool(this.wingLeftPivot, atlas, WING_SIDE_GLINT_POOL_SIZE, 0.4);
+    this.wingRightGlints = createGlintPool(this.wingRightPivot, atlas, WING_SIDE_GLINT_POOL_SIZE, 1.3);
+    this.lotusHaloGlints = createGlintPool(this.lotusHaloPivot, atlas, LOTUS_HALO_GLINT_POOL_SIZE, 2.1);
 
     this.layer1Wings.addChild(
       this.setBackSpiritPivot,
       this.wingGlowSprite,
-      this.wingCenterPivot,
+      this.lotusHaloPivot,
       this.wingLeftPivot,
       this.wingRightPivot,
     );
 
-    // --- Layer 2 setup (Offhand) ---
+    // --- Layer 2 setup (W3 Baked Jeweled Offhand) ---
     this.offhandPivot.position.set(-18, -24);
     this.offhandGlow = new Sprite(atlas.softGlow);
     this.offhandGlow.anchor.set(0.5);
     this.offhandGlow.blendMode = 'add';
     this.offhandGlow.visible = false;
-    this.offhandPivot.addChild(this.offhandGlow, this.offhandGfx);
+    this.offhandBaseSprite.visible = false;
+    this.offhandBloomSprite.blendMode = 'add';
+    this.offhandBloomSprite.visible = false;
+    this.offhandPivot.addChild(this.offhandGlow, this.offhandBaseSprite, this.offhandBloomSprite);
+    this.offhandGlints = createGlintPool(this.offhandPivot, atlas, OFFHAND_GLINT_POOL_SIZE, 3.2);
     this.layer2Offhand.addChild(this.offhandPivot);
 
     // --- Layer 3 setup (Legs + Boots) ---
@@ -640,19 +878,13 @@ export class PaperDoll {
     );
     this.layer5Head.addChild(this.headPivot);
 
-    // --- Layer 6 setup (Main Weapon pivoted in front hand) ---
+    // --- Layer 6 setup (W3 Baked Jeweled Filigree Weapon pivoted in front hand) ---
     this.weaponPivot.position.set(14, -22);
-    this.weaponGlowA = new Sprite(atlas.softGlow);
-    this.weaponGlowA.anchor.set(0.5);
-    this.weaponGlowA.blendMode = 'add';
-    this.weaponGlowA.visible = false;
-
-    this.weaponGlowB = new Sprite(atlas.softGlow);
-    this.weaponGlowB.anchor.set(0.5);
-    this.weaponGlowB.blendMode = 'add';
-    this.weaponGlowB.visible = false;
-
-    this.weaponPivot.addChild(this.weaponGlowA, this.weaponGlowB, this.weaponGfx);
+    this.weaponBaseSprite.visible = false;
+    this.weaponBloomSprite.blendMode = 'add';
+    this.weaponBloomSprite.visible = false;
+    this.weaponPivot.addChild(this.weaponBaseSprite, this.weaponBloomSprite);
+    this.weaponGlints = createGlintPool(this.weaponPivot, atlas, WEAPON_GLINT_POOL_SIZE, 0.9);
     this.layer6Weapon.addChild(this.weaponPivot);
 
     // --- Layer 7 setup (Additive VFX Overlay) ---
@@ -809,37 +1041,91 @@ export class PaperDoll {
       this.groundRuneGlow.visible = false;
     }
 
-    // 3. Wings / cape physics sway & flapping
-    const flapSpeed = v.wingsKind === 'dragon' || v.wingsKind === 'angel' ? 6.0 : 4.2;
-    const flapAmp = isMoving ? 0.24 : 0.14;
+    // 3. W3 Baked Wings / Cape / Lotus Bagua Halo smooth GPU transforms + refined optical bloom breathing
+    const flapSpeed = v.wingsKind === 'dragon' || v.wingsKind === 'angel' ? 5.6 : 4.4;
+    const flapAmp = isMoving ? 0.21 : 0.12;
     const flap = Math.sin(elapsedSec * flapSpeed) * flapAmp;
+    const wingBloomBreath = 0.86 + 0.14 * Math.sin(elapsedSec * 4.2);
+    const wingBloomScalePulse = 1 + 0.018 * Math.sin(elapsedSec * 3.6);
+    const wingBloomAlpha = clamp(
+      (0.24 + Math.min(1, this.wingGlowStrength) * 0.14) *
+        wingBloomBreath *
+        (awakeningActive ? 1.25 : 1.0),
+      0.2,
+      awakeningActive ? 0.54 : 0.4,
+    );
+    const glintBoost = awakeningActive ? 1.16 : 1.0;
+
     this.wingLeftPivot.y = -32 + bodyLift;
     this.wingRightPivot.y = -32 + bodyLift;
-    this.wingCenterPivot.y = -34 + bodyLift;
+    this.lotusHaloPivot.y = -35 + bodyLift;
 
-    if (v.wingsKind === 'lotus') {
-      this.wingCenterPivot.rotation = elapsedSec * 1.25;
-      this.wingCenterPivot.scale.set(1);
-    } else if (v.wingsKind === 'cloth' || v.wingsKind === 'royal_gold' || v.wingsKind === 'thunder') {
-      this.wingCenterPivot.rotation = Math.sin(elapsedSec * 4.6) * (isMoving ? 0.14 : 0.05) + (isMoving ? 0.16 : 0);
-      this.wingCenterPivot.scale.set(1, 1 + (isMoving ? 0.08 : 0));
-    } else {
+    if (this.wingIsHalo) {
+      this.lotusHaloPivot.rotation = elapsedSec * 0.58;
+      const haloScale = 1 + Math.sin(elapsedSec * 3.1) * 0.025 + (awakeningActive ? 0.08 : 0);
+      this.lotusHaloPivot.scale.set(haloScale);
+      if (this.lotusHaloBloomSprite.visible) {
+        this.lotusHaloBloomSprite.alpha = wingBloomAlpha;
+        this.lotusHaloBloomSprite.scale.set(
+          this.lotusHaloBloomScaleX * wingBloomScalePulse,
+          this.lotusHaloBloomScaleY * wingBloomScalePulse,
+        );
+      }
+      animateGlintPool(this.lotusHaloGlints, elapsedSec, glintBoost);
+    } else if (v.wingsKind === 'cloth' || v.wingsKind === 'royal_gold') {
+      const capeSway = Math.sin(elapsedSec * 4.4) * (isMoving ? 0.075 : 0.028) + (isMoving ? 0.05 : 0);
+      const capeStretchY = 1 + (isMoving ? 0.06 : 0);
+      this.wingLeftPivot.rotation = capeSway;
+      this.wingRightPivot.rotation = -capeSway;
+      this.wingLeftPivot.scale.set(1, capeStretchY);
+      this.wingRightPivot.scale.set(1, capeStretchY);
+      if (this.wingLeftBloomSprite.visible) {
+        this.wingLeftBloomSprite.alpha = wingBloomAlpha;
+        this.wingLeftBloomSprite.scale.set(
+          this.wingLeftBloomScaleX * wingBloomScalePulse,
+          this.wingLeftBloomScaleY * wingBloomScalePulse,
+        );
+      }
+      if (this.wingRightBloomSprite.visible) {
+        this.wingRightBloomSprite.alpha = wingBloomAlpha;
+        this.wingRightBloomSprite.scale.set(
+          this.wingRightBloomScaleX * wingBloomScalePulse,
+          this.wingRightBloomScaleY * wingBloomScalePulse,
+        );
+      }
+      animateGlintPool(this.wingLeftGlints, elapsedSec, glintBoost);
+      animateGlintPool(this.wingRightGlints, elapsedSec, glintBoost);
+    } else if (v.wingsKind !== 'none') {
       const wingExpand =
-        v.dominantSetId === 'dragon_sovereign' && v.dominantSetCount >= 4 ? 1.14 : 1.0;
-      this.wingCenterPivot.rotation = 0;
-      this.wingCenterPivot.scale.set(1);
+        v.dominantSetId === 'dragon_sovereign' && v.dominantSetCount >= 4 ? 1.08 : 1.0;
       this.wingLeftPivot.scale.set(wingExpand);
       this.wingRightPivot.scale.set(wingExpand);
-      this.wingLeftPivot.rotation = -0.09 + flap;
-      this.wingRightPivot.rotation = 0.09 - flap;
+      this.wingLeftPivot.rotation = -0.07 + flap;
+      this.wingRightPivot.rotation = 0.07 - flap;
+      if (this.wingLeftBloomSprite.visible) {
+        this.wingLeftBloomSprite.alpha = wingBloomAlpha;
+        this.wingLeftBloomSprite.scale.set(
+          this.wingLeftBloomScaleX * wingBloomScalePulse,
+          this.wingLeftBloomScaleY * wingBloomScalePulse,
+        );
+      }
+      if (this.wingRightBloomSprite.visible) {
+        this.wingRightBloomSprite.alpha = wingBloomAlpha;
+        this.wingRightBloomSprite.scale.set(
+          this.wingRightBloomScaleX * wingBloomScalePulse,
+          this.wingRightBloomScaleY * wingBloomScalePulse,
+        );
+      }
+      animateGlintPool(this.wingLeftGlints, elapsedSec, glintBoost);
+      animateGlintPool(this.wingRightGlints, elapsedSec, glintBoost);
     }
 
     if (this.wingGlowSprite.visible) {
       this.wingGlowSprite.y = -32 + bodyLift;
-      this.wingGlowSprite.alpha = 0.36 + Math.sin(elapsedSec * 5) * 0.14;
+      this.wingGlowSprite.alpha = 0.14 + Math.sin(elapsedSec * 4.5) * 0.05;
     }
 
-    // 4. Offhand (hover bob for spellbooks / sword cases, heroic hold for shields)
+    // 4. W3 Baked Offhand (hover bob for spellbooks / sword cases, heroic hold for shields)
     const isFloatingOffhand =
       v.offhandKind === 'spellbook' || v.offhandKind === 'sword_case' || Boolean(v.offhand?.visual.floatingOffhand);
     if (isFloatingOffhand) {
@@ -851,6 +1137,22 @@ export class PaperDoll {
       this.offhandPivot.y = -23 + bodyLift - walkSin * 1.4;
       this.offhandPivot.rotation = walkSin * 0.08;
     }
+    if (this.offhandBloomSprite.visible) {
+      const offBreath = 0.86 + 0.14 * Math.sin(elapsedSec * 4.1 + 0.8);
+      const offScale = 1 + 0.018 * Math.sin(elapsedSec * 3.5 + 0.8);
+      this.offhandBloomSprite.alpha = clamp(
+        (0.26 + Math.min(1, this.offhandGlowStrength) * 0.14) *
+          offBreath *
+          (awakeningActive ? 1.24 : 1.0),
+        0.22,
+        awakeningActive ? 0.56 : 0.42,
+      );
+      this.offhandBloomSprite.scale.set(
+        this.offhandBloomScaleX * offScale,
+        this.offhandBloomScaleY * offScale,
+      );
+    }
+    animateGlintPool(this.offhandGlints, elapsedSec, glintBoost);
 
     // 5. Armor darkgold breathing pulse
     if (v.hasArmorPulse || awakeningActive) {
@@ -859,15 +1161,16 @@ export class PaperDoll {
       this.armorCoreGlow.alpha = awakeningActive ? 0.88 : pulse * 0.66;
     }
 
-    // 6. Main Weapon swing interpolation + blade growth scale (Astral Saber 6pc extends double-saber!)
+    // 6. Main Weapon swing interpolation + dynamic runtime blade growth scale
+    // Note: weaponLengthScale is already baked into JeweledRelicTextures blade elongation!
     this.currentBladeScale = damp(this.currentBladeScale, this.targetBladeScale, 8, step);
     const setBladeBonus =
       v.dominantSetId === 'astral_saber' && v.dominantSetCount >= 6
-        ? 1.24
+        ? 1.16
         : v.dominantSetId === 'dragon_sovereign' && v.dominantSetCount >= 6
-          ? 1.14
+          ? 1.1
           : 1.0;
-    const totalBladeScale = this.currentBladeScale * v.weaponLengthScale * setBladeBonus;
+    const totalBladeScale = this.currentBladeScale * setBladeBonus;
     this.weaponPivot.scale.set(totalBladeScale);
     this.weaponPivot.x = 13.5;
     this.weaponPivot.y = -22 + bodyLift;
@@ -918,14 +1221,24 @@ export class PaperDoll {
       }
     }
 
-    // Pulse plasma/molten weapon glow softly
-    if (this.weaponGlowA.visible) {
-      const saberFlicker = 0.82 + 0.18 * Math.sin(elapsedSec * 20);
-      this.weaponGlowA.alpha = Math.min(1, (0.52 + v.weaponGlow * 0.34) * saberFlicker);
-      if (this.weaponGlowB.visible) {
-        this.weaponGlowB.alpha = this.weaponGlowA.alpha * 0.92;
-      }
+    // Softly breathe W3 additive volumetric optical bloom + twinkling jewel star glints
+    // Keep optical halo refined (~0.32–0.44 idle/combat) so dark obsidian-gold filigree & gems stay crisp!
+    if (this.weaponBloomSprite.visible) {
+      const bloomBreath = 0.86 + 0.14 * Math.sin(elapsedSec * 4.6);
+      const bloomScalePulse = 1 + 0.018 * Math.sin(elapsedSec * 3.9);
+      this.weaponBloomSprite.alpha = clamp(
+        (0.28 + Math.min(1, v.weaponGlow) * 0.14) *
+          bloomBreath *
+          (awakeningActive ? 1.24 : 1.0),
+        0.24,
+        awakeningActive ? 0.58 : 0.44,
+      );
+      this.weaponBloomSprite.scale.set(
+        this.weaponBloomScaleX * bloomScalePulse,
+        this.weaponBloomScaleY * bloomScalePulse,
+      );
     }
+    animateGlintPool(this.weaponGlints, elapsedSec, glintBoost);
 
     // 7. Layer 7: Ambient micro-sparks, Necklace orbiting motes, Set 6pc aura & Awakening burst!
     const showMotes = v.ambientParticleKind !== 'none' || awakeningActive;
@@ -969,14 +1282,25 @@ export class PaperDoll {
       s.rotation = elapsedSec * 4;
     }
 
-    // Back spirit silhouette (Dragon Sovereign 6pc roaring phantom dragon / Celestial Lotus 5pc+ Bagua sword wheel)
+    // Back spirit silhouette (Dragon Sovereign 6pc roaring phantom dragon / Astral constellation ring / Celestial Lotus ambient)
     if (this.setBackSpiritPivot.visible) {
       if (v.dominantSetId === 'celestial_lotus') {
-        this.setBackSpiritPivot.position.set(0, -36 + bodyLift);
-        this.setBackSpiritGfx.rotation = -elapsedSec * 0.85;
-        this.setBackSpiritPivot.scale.set(1 + Math.sin(elapsedSec * 3.2) * 0.03);
-        this.setBackSpiritGfx.alpha = 0.76 + 0.2 * Math.sin(elapsedSec * 4);
-        this.setBackSpiritGlow.alpha = 0.42 + 0.14 * Math.sin(elapsedSec * 4);
+        this.setBackSpiritPivot.position.set(0, -35 + bodyLift);
+        this.setBackSpiritGfx.rotation = -elapsedSec * 0.65;
+        this.setBackSpiritPivot.scale.set(1 + Math.sin(elapsedSec * 3.2) * 0.025);
+        this.setBackSpiritGfx.alpha = 0.68 + 0.18 * Math.sin(elapsedSec * 4);
+        this.setBackSpiritGlow.alpha = 0.24 + 0.09 * Math.sin(elapsedSec * 4);
+      } else if (v.dominantSetId === 'astral_saber') {
+        // Subtle background stardust constellation halo behind crystal wings (never crossing hero's face!)
+        this.setBackSpiritPivot.position.set(0, -33 + bodyLift);
+        this.setBackSpiritGfx.rotation = elapsedSec * 0.42;
+        this.setBackSpiritPivot.scale.set(1 + Math.sin(elapsedSec * 3.0) * 0.02);
+        this.setBackSpiritGfx.alpha = awakeningActive
+          ? 0.72
+          : 0.46 + 0.16 * Math.sin(elapsedSec * 3.6);
+        this.setBackSpiritGlow.alpha = awakeningActive
+          ? 0.42
+          : 0.2 + 0.08 * Math.sin(elapsedSec * 3.6);
       } else {
         // Dragon Sovereign 6pc roaring phantom dragon breathing behind hero's shoulders!
         const spiritBreath = Math.sin(elapsedSec * 2.8) * 3.2;
@@ -988,32 +1312,32 @@ export class PaperDoll {
           ? 0.94
           : 0.74 + 0.2 * Math.sin(elapsedSec * 3.8);
         this.setBackSpiritGlow.alpha = awakeningActive
-          ? 0.68
-          : 0.36 + 0.16 * Math.sin(elapsedSec * 3.8);
+          ? 0.56
+          : 0.24 + 0.1 * Math.sin(elapsedSec * 3.8);
       }
     }
 
-    // Set foreground persistent aura animation (all 6 Dark Gold sets!)
+    // Set foreground persistent aura animation
     if (this.setAuraGfx.visible) {
       this.setAuraGfx.y = -32 + bodyLift;
-      if (v.dominantSetId === 'astral_saber' || v.dominantSetId === 'celestial_lotus') {
-        this.setAuraGfx.rotation = elapsedSec * 0.95;
+      if (v.dominantSetId === 'celestial_lotus') {
+        this.setAuraGfx.rotation = elapsedSec * 0.48;
         this.setAuraGfx.scale.set(1);
-        this.setAuraGfx.alpha = 0.68 + 0.24 * Math.sin(elapsedSec * 4.8);
+        this.setAuraGfx.alpha = 0.52 + 0.24 * Math.sin(elapsedSec * 4.2);
       } else if (v.dominantSetId === 'asgard_thunder') {
         // High-frequency electric crackle flicker!
         this.setAuraGfx.rotation = Math.sin(elapsedSec * 17) * 0.14;
         this.setAuraGfx.scale.set(1);
-        this.setAuraGfx.alpha = 0.48 + 0.5 * Math.abs(Math.sin(elapsedSec * 22));
+        this.setAuraGfx.alpha = 0.42 + 0.45 * Math.abs(Math.sin(elapsedSec * 22));
       } else if (v.dominantSetId === 'abyss_reaper') {
         this.setAuraGfx.rotation = -elapsedSec * 0.75;
         this.setAuraGfx.scale.set(1);
-        this.setAuraGfx.alpha = 0.6 + 0.28 * Math.sin(elapsedSec * 5.6);
+        this.setAuraGfx.alpha = 0.48 + 0.22 * Math.sin(elapsedSec * 5.6);
       } else {
         this.setAuraGfx.rotation = 0;
-        const sc = 1 + Math.sin(elapsedSec * 3.8) * 0.06;
+        const sc = 1 + Math.sin(elapsedSec * 3.8) * 0.05;
         this.setAuraGfx.scale.set(sc);
-        this.setAuraGfx.alpha = 0.62 + 0.26 * Math.sin(elapsedSec * 4.6);
+        this.setAuraGfx.alpha = 0.5 + 0.2 * Math.sin(elapsedSec * 4.6);
       }
     }
 
@@ -1026,15 +1350,15 @@ export class PaperDoll {
         bit.visible = false;
         continue;
       }
-      const a = elapsedSec * (showAstralBits ? 4.4 : 2.5) + (i / this.setBitSprites.length) * TWO_PI;
-      const rx = showAstralBits ? 35 : 30;
-      const ry = showAstralBits ? 20 : 14;
+      const a = elapsedSec * (showAstralBits ? 3.8 : 2.5) + (i / this.setBitSprites.length) * TWO_PI;
+      const rx = showAstralBits ? 42 : 34;
+      const ry = showAstralBits ? 18 : 14;
       bit.visible = true;
       bit.tint = showAstralBits ? (i % 2 === 0 ? 0x00f5ff : 0xc026d3) : (i % 2 === 0 ? 0xfbbf24 : 0x34d399);
       bit.position.set(Math.cos(a) * rx, -30 + Math.sin(a) * ry + bodyLift);
       bit.rotation = showAstralBits ? a + Math.PI * 0.5 : elapsedSec * 3;
-      bit.scale.set(showAstralBits ? 0.36 : 0.26, showAstralBits ? 0.17 : 0.26);
-      bit.alpha = 0.92;
+      bit.scale.set(showAstralBits ? 0.28 : 0.22, showAstralBits ? 0.14 : 0.22);
+      bit.alpha = 0.82;
     }
 
     // Awakening golden/dragon/cyber burst aura!
@@ -1135,514 +1459,121 @@ export class PaperDoll {
   private rebuildWings(): void {
     const v = this.visuals;
     const item = v.wings;
-    this.wingLeftGfx.clear();
-    this.wingRightGfx.clear();
-    this.wingCenterGfx.clear();
+    this.wingLeftBaseSprite.visible = false;
+    this.wingLeftBloomSprite.visible = false;
+    this.wingRightBaseSprite.visible = false;
+    this.wingRightBloomSprite.visible = false;
+    this.lotusHaloBaseSprite.visible = false;
+    this.lotusHaloBloomSprite.visible = false;
+    this.wingLeftPivot.visible = false;
+    this.wingRightPivot.visible = false;
+    this.lotusHaloPivot.visible = false;
+    this.wingLeftPivot.scale.set(1);
+    this.wingLeftPivot.rotation = 0;
+    this.wingRightPivot.scale.set(1);
+    this.wingRightPivot.rotation = 0;
+    this.lotusHaloPivot.scale.set(1);
+    this.lotusHaloPivot.rotation = 0;
     this.wingGlowSprite.visible = false;
+    this.wingIsHalo = false;
+    this.wingGlowStrength = 0;
+    populateGlintPool(this.wingLeftGlints, []);
+    populateGlintPool(this.wingRightGlints, []);
+    populateGlintPool(this.lotusHaloGlints, []);
 
     if (!item || v.wingsKind === 'none') return;
 
-    const pri = item.visual.primaryColor;
-    const sec = item.visual.secondaryColor;
     const glow = item.visual.glowColor;
     const glowStrength = Math.max(item.visual.glowIntensity, RARITY_CONFIG[item.rarity].paperDollGlow);
+    this.wingGlowStrength = glowStrength;
 
     if (glowStrength >= 0.35) {
       this.wingGlowSprite.visible = true;
       this.wingGlowSprite.tint = glow;
-      this.wingGlowSprite.scale.set(0.92 + glowStrength * 0.28, 0.78 + glowStrength * 0.22);
+      this.wingGlowSprite.scale.set(0.86 + glowStrength * 0.24, 0.72 + glowStrength * 0.18);
     }
 
-    switch (v.wingsKind) {
-      case 'cloth': {
-        this.wingCenterGfx
-          .poly([-12.5, -2, 12.5, -2, 17, 27, 6, 23, -3.5, 28, -16, 24])
-          .fill({ color: pri })
-          .stroke({ color: INK_DARK, width: 2.0 });
-        // Shaded inner fold & gilded collar mantle
-        this.wingCenterGfx
-          .poly([-5, 4, 5, 4, 7, 23, -4, 25])
-          .fill({ color: darkenHex(pri, 0.74), alpha: 0.55 });
-        this.wingCenterGfx
-          .poly([-11, -2, 11, -2, 9, 5.5, -9, 5.5])
-          .fill({ color: sec })
-          .stroke({ color: darkenHex(sec, 0.45), width: 1.2 });
-        break;
-      }
+    const baked = getBakedWingRelic({
+      kind: v.wingsKind as WingBakeKind,
+      primaryColor: item.visual.primaryColor,
+      secondaryColor: item.visual.secondaryColor,
+      glowColor: glow,
+      glowIntensity: glowStrength,
+      rarityRank: RARITY_RANK[item.rarity],
+    });
 
-      case 'royal_gold': {
-        // Opulent Greed Dragon jeweled velvet-and-gold royal cape!
-        const g = this.wingCenterGfx;
-        g.poly([-15, -4, 15, -4, 24, 29, 12, 33, 0, 35, -12, 33, -24, 29])
-          .fill({ color: darkenHex(pri, 0.85) })
-          .stroke({ color: INK_WARM, width: 2.4 });
-        // Rich inner crimson-gold royal drapery
-        g.poly([-11, 0, 11, 0, 17, 27, 0, 31, -17, 27])
-          .fill({ color: 0x991b1b, alpha: 0.88 })
-          .stroke({ color: GOLD_RICH, width: 2.2 });
-        // Thick gilded filigree lower trim
-        g.moveTo(-22, 27.5)
-          .lineTo(-11, 31.5)
-          .lineTo(0, 33.5)
-          .lineTo(11, 31.5)
-          .lineTo(22, 27.5)
-          .stroke({ color: GOLD_BRIGHT, width: 2.0, cap: 'round' });
-        // Ornate shoulder mantle & treasure medallions
-        g.poly([-15, -4, 15, -4, 13, 4, 0, 7, -13, 4])
-          .fill({ color: GOLD_RICH })
-          .stroke({ color: GOLD_DEEP, width: 1.5 });
-        g.circle(-11, 21.5, 3.6).fill({ color: 0x10b981 }).stroke({ color: GOLD_BRIGHT, width: 1.5 });
-        g.circle(0, 24.5, 4.4).fill({ color: 0x34d399 }).stroke({ color: GOLD_BRIGHT, width: 1.7 });
-        g.circle(11, 21.5, 3.6).fill({ color: 0xf43f5e }).stroke({ color: GOLD_BRIGHT, width: 1.5 });
-        g.circle(0, 23.6, 1.5).fill({ color: 0xffffff, alpha: 0.9 });
-        break;
-      }
+    this.wingIsHalo = baked.isHalo;
 
-      case 'thunder': {
-        // Asgardian Storm-Indigo Battle Cape with gilded clasp & branching lightning veins
-        const g = this.wingCenterGfx;
-        g.poly([-14, -4, 14, -4, 25, 22, 13, 30, 5, 22, 0, 32, -5, 22, -14, 30, -24, 22])
-          .fill({ color: darkenHex(pri, 0.72) })
-          .stroke({ color: INK_DARK, width: 2.3 });
-        g.poly([-11, -2, 11, -2, 19, 20, 0, 26, -19, 20])
-          .fill({ color: pri, alpha: 0.85 })
-          .stroke({ color: GOLD_RICH, width: 1.8 });
-        // Crackling twin Nordic lightning bolts
-        g.moveTo(-8, 1)
-          .lineTo(-15, 11)
-          .lineTo(-8, 13)
-          .lineTo(-14, 24)
-          .stroke({ color: 0xfacc15, width: 2.5, cap: 'round' });
-        g.moveTo(-8, 1)
-          .lineTo(-15, 11)
-          .lineTo(-8, 13)
-          .lineTo(-14, 24)
-          .stroke({ color: 0xffffff, width: 1.0, cap: 'round' });
-        g.moveTo(8, 1)
-          .lineTo(15, 11)
-          .lineTo(8, 13)
-          .lineTo(14, 24)
-          .stroke({ color: 0xfacc15, width: 2.5, cap: 'round' });
-        g.moveTo(8, 1)
-          .lineTo(15, 11)
-          .lineTo(8, 13)
-          .lineTo(14, 24)
-          .stroke({ color: 0xffffff, width: 1.0, cap: 'round' });
-        break;
-      }
+    if (baked.isHalo && baked.haloBase && baked.haloBloom) {
+      this.lotusHaloPivot.visible = true;
+      applyBakedLayerToSprite(this.lotusHaloBaseSprite, baked.haloBase);
+      const bloomScale = applyBakedLayerToSprite(this.lotusHaloBloomSprite, baked.haloBloom);
+      this.lotusHaloBloomScaleX = bloomScale.sx;
+      this.lotusHaloBloomScaleY = bloomScale.sy;
+      populateGlintPool(
+        this.lotusHaloGlints,
+        baked.glintPoints.filter((pt) => pt.side === 'halo'),
+      );
+    } else {
+      this.wingLeftPivot.visible = true;
+      this.wingRightPivot.visible = true;
+      applyBakedLayerToSprite(this.wingLeftBaseSprite, baked.leftBase);
+      const leftBloomScale = applyBakedLayerToSprite(this.wingLeftBloomSprite, baked.leftBloom);
+      this.wingLeftBloomScaleX = leftBloomScale.sx;
+      this.wingLeftBloomScaleY = leftBloomScale.sy;
 
-      case 'dragon': {
-        // Flagship Proposal 1: 真龙炽焰双翼 — Massive articulated multi-ribbed fiery dragon wings!
-        const drawDragonWing = (g: Graphics, dir: -1 | 1) => {
-          // 1. Deep forged-ink scalloped outer membrane silhouette
-          g.moveTo(0, 1)
-            .lineTo(dir * 19, -22)
-            .lineTo(dir * 45, -26)
-            .quadraticCurveTo(dir * 38, -11, dir * 43, -2)
-            .quadraticCurveTo(dir * 34, 3, dir * 36, 13)
-            .quadraticCurveTo(dir * 25, 11, dir * 23, 21)
-            .quadraticCurveTo(dir * 12, 12, dir * 8, 17)
-            .quadraticCurveTo(dir * 4, 10, 0, 10)
-            .closePath()
-            .fill({ color: 0x991b1b, alpha: 0.96 })
-            .stroke({ color: INK_WARM, width: 2.6 });
+      applyBakedLayerToSprite(this.wingRightBaseSprite, baked.rightBase);
+      const rightBloomScale = applyBakedLayerToSprite(this.wingRightBloomSprite, baked.rightBloom);
+      this.wingRightBloomScaleX = rightBloomScale.sx;
+      this.wingRightBloomScaleY = rightBloomScale.sy;
 
-          // 2. Luminous molten-orange middle membrane glow (3 webbed panels)
-          g.moveTo(dir * 3, 2)
-            .lineTo(dir * 18, -17)
-            .lineTo(dir * 41, -21)
-            .quadraticCurveTo(dir * 34, -10, dir * 37, -3)
-            .lineTo(dir * 28, 8)
-            .lineTo(dir * 19, 14)
-            .lineTo(dir * 8, 10)
-            .closePath()
-            .fill({ color: MAGMA_ORANGE, alpha: 0.86 });
-
-          // 3. Hot translucent golden-amber fiery inner pockets near wing ribs
-          g.poly([dir * 6, 1, dir * 18, -14, dir * 34, -16, dir * 28, -4, dir * 16, 4])
-            .fill({ color: 0xfbbf24, alpha: 0.78 });
-          g.poly([dir * 14, -10, dir * 29, -13, dir * 22, -4])
-            .fill({ color: GOLD_BRIGHT, alpha: 0.62 });
-
-          // 4. Articulated radiating finger-ribs (dark-obsidian with glowing molten rim)
-          g.moveTo(dir * 19, -22).lineTo(dir * 43, -2)
-            .stroke({ color: INK_WARM, width: 2.8, cap: 'round' });
-          g.moveTo(dir * 19, -22).lineTo(dir * 43, -2)
-            .stroke({ color: GOLD_RICH, width: 1.4, cap: 'round' });
-
-          g.moveTo(dir * 19, -22).lineTo(dir * 36, 13)
-            .stroke({ color: INK_WARM, width: 2.5, cap: 'round' });
-          g.moveTo(dir * 19, -22).lineTo(dir * 36, 13)
-            .stroke({ color: GOLD_RICH, width: 1.2, cap: 'round' });
-
-          g.moveTo(dir * 16, -17).lineTo(dir * 23, 21)
-            .stroke({ color: INK_WARM, width: 2.2, cap: 'round' });
-          g.moveTo(dir * 16, -17).lineTo(dir * 23, 21)
-            .stroke({ color: sec, width: 1.1, cap: 'round' });
-
-          // 5. Heavy sculpted main leading wing-arm bone + sharp golden thumb-claw!
-          g.moveTo(0, 1)
-            .lineTo(dir * 19, -22)
-            .lineTo(dir * 45, -26)
-            .stroke({ color: INK_WARM, width: 5.0, cap: 'round' });
-          g.moveTo(0, 1)
-            .lineTo(dir * 19, -22)
-            .lineTo(dir * 45, -26)
-            .stroke({ color: GOLD_RICH, width: 2.8, cap: 'round' });
-          g.moveTo(dir * 2, -1)
-            .lineTo(dir * 19, -22)
-            .lineTo(dir * 43, -25.5)
-            .stroke({ color: GOLD_BRIGHT, width: 1.2, cap: 'round' });
-
-          // Upper dragon wing elbow claw spike
-          g.poly([dir * 17, -21, dir * 21, -31, dir * 24, -22])
-            .fill({ color: BONE_IVORY })
-            .stroke({ color: INK_WARM, width: 1.6 });
-        };
-        drawDragonWing(this.wingLeftGfx, -1);
-        drawDragonWing(this.wingRightGfx, 1);
-        break;
-      }
-
-      case 'cyber': {
-        // Astral Saber 6pc: Multi-feather vivid holographic cyber light-wings!
-        const drawCyberWing = (g: Graphics, dir: -1 | 1) => {
-          // Dark-titanium sculpted mechanical wing strut + glowing cyan emitter vent
-          g.poly([0, -3, dir * 11, -13, dir * 16, -6, dir * 11, 5, dir * 2, 7])
-            .fill({ color: 0x0f172a })
-            .stroke({ color: INK_DARK, width: 2.0 });
-          g.poly([dir * 3, -2, dir * 10, -9, dir * 13, -5, dir * 6, 3])
-            .fill({ color: 0x1e293b })
-            .stroke({ color: glow, width: 1.4 });
-          g.circle(dir * 8, -3, 2.2).fill({ color: 0xffffff });
-
-          // 4 sweeping holographic photon feather blades (alternating cyan & magenta)
-          const blades = [
-            { x0: 9, y0: -14, x1: 48, y1: -26, x2: 39, y2: -13, col: glow, core: 0xffffff },
-            { x0: 12, y0: -6, x1: 45, y1: -11, x2: 36, y2: -1, col: sec, core: 0xf5d0fe },
-            { x0: 11, y0: 2, x1: 39, y1: 4, x2: 30, y2: 12, col: glow, core: 0xe0f2fe },
-            { x0: 8, y0: 8, x1: 29, y1: 14, x2: 20, y2: 21, col: sec, core: 0xffffff },
-          ];
-          for (const b of blades) {
-            g.poly([dir * b.x0, b.y0, dir * b.x1, b.y1, dir * b.x2, b.y2])
-              .fill({ color: b.col, alpha: 0.78 })
-              .stroke({ color: 0xffffff, width: 1.3, alpha: 0.92 });
-            g.moveTo(dir * (b.x0 + 3), (b.y0 + b.y2) * 0.5)
-              .lineTo(dir * (b.x1 - 4), b.y1 + 1.5)
-              .stroke({ color: b.core, width: 1.2, alpha: 0.9, cap: 'round' });
-          }
-        };
-        drawCyberWing(this.wingLeftGfx, -1);
-        drawCyberWing(this.wingRightGfx, 1);
-        break;
-      }
-
-      case 'lotus': {
-        // Celestial Lotus 6pc: 九剑八卦光轮 — Radiant multi-ring golden-jade Bagua sword halo!
-        const g = this.wingCenterGfx;
-        // Soft jade halo ring + forged gold outer/inner rings
-        g.circle(0, 0, 29).stroke({ color: glow, width: 4.0, alpha: 0.55 });
-        g.circle(0, 0, 27).stroke({ color: GOLD_RICH, width: 2.4, alpha: 0.95 });
-        g.circle(0, 0, 21).stroke({ color: GOLD_BRIGHT, width: 1.6, alpha: 0.92 });
-        g.circle(0, 0, 17).stroke({ color: glow, width: 1.4, alpha: 0.75 });
-
-        // 8-Trigram (Bagua) golden rune dashes + 8 detailed radiant floating immortal swords!
-        const swords = 8;
-        for (let i = 0; i < swords; i++) {
-          const a = (i / swords) * TWO_PI;
-          const ca = Math.cos(a);
-          const sa = Math.sin(a);
-          const px = -sa;
-          const py = ca;
-
-          // Trigram tangential bar between rings
-          const rTri = 24;
-          g.moveTo(ca * rTri - px * 3.8, sa * rTri - py * 3.8)
-            .lineTo(ca * rTri + px * 3.8, sa * rTri + py * 3.8)
-            .stroke({ color: GOLD_BRIGHT, width: 1.6, alpha: 0.9 });
-
-          // Radiant mini immortal sword pointing outward
-          const rHilt = 18.5;
-          const rGuard = 22.5;
-          const rTip = 39.5;
-          // Golden crossguard
-          g.moveTo(ca * rGuard - px * 4.2, sa * rGuard - py * 4.2)
-            .lineTo(ca * rGuard + px * 4.2, sa * rGuard + py * 4.2)
-            .stroke({ color: GOLD_RICH, width: 2.0, cap: 'round' });
-          // Hilt
-          g.moveTo(ca * rHilt, sa * rHilt)
-            .lineTo(ca * rGuard, sa * rGuard)
-            .stroke({ color: GOLD_DEEP, width: 2.0 });
-          // Glowing celadon-gold sword blade
-          g.poly([
-            ca * rTip,
-            sa * rTip,
-            ca * (rGuard + 4) + px * 2.9,
-            sa * (rGuard + 4) + py * 2.9,
-            ca * rGuard,
-            sa * rGuard,
-            ca * (rGuard + 4) - px * 2.9,
-            sa * (rGuard + 4) - py * 2.9,
-          ])
-            .fill({ color: i % 2 === 0 ? glow : GOLD_BRIGHT, alpha: 0.95 })
-            .stroke({ color: INK_DARK, width: 0.9, alpha: 0.7 });
-          // Pure white razor spine
-          g.moveTo(ca * (rGuard + 1), sa * (rGuard + 1))
-            .lineTo(ca * (rTip - 2.5), sa * (rTip - 2.5))
-            .stroke({ color: 0xffffff, width: 1.3, alpha: 0.96 });
-        }
-        break;
-      }
-
-      case 'abyss': {
-        // Tattered shadowy obsidian-violet demon-reaper wings with crimson-violet rim
-        const drawAbyssWing = (g: Graphics, dir: -1 | 1) => {
-          g.moveTo(0, -1)
-            .lineTo(dir * 18, -21)
-            .lineTo(dir * 42, -18)
-            .quadraticCurveTo(dir * 33, -7, dir * 37, 5)
-            .quadraticCurveTo(dir * 26, 7, dir * 28, 17)
-            .quadraticCurveTo(dir * 16, 11, dir * 13, 23)
-            .lineTo(0, 11)
-            .closePath()
-            .fill({ color: 0x160b24, alpha: 0.96 })
-            .stroke({ color: glow, width: 2.0 });
-          g.poly([dir * 5, 0, dir * 22, -13, dir * 32, -11, dir * 24, 3])
-            .fill({ color: 0x3b0764, alpha: 0.7 });
-          g.moveTo(0, -1)
-            .lineTo(dir * 18, -21)
-            .lineTo(dir * 42, -18)
-            .stroke({ color: sec, width: 2.0, cap: 'round' });
-        };
-        drawAbyssWing(this.wingLeftGfx, -1);
-        drawAbyssWing(this.wingRightGfx, 1);
-        break;
-      }
-
-      case 'angel': {
-        // Layered luminous feathered wings with gold spine & bright highlights
-        const drawFeatherWing = (g: Graphics, dir: -1 | 1) => {
-          g.poly([
-            0, -2,
-            dir * 17, -20,
-            dir * 40, -18,
-            dir * 35, -5,
-            dir * 38, 4,
-            dir * 27, 11,
-            dir * 26, 19,
-            dir * 11, 14,
-            0, 9,
-          ])
-            .fill({ color: lightenHex(pri, 0.28), alpha: 0.96 })
-            .stroke({ color: INK_DARK, width: 2.0 });
-          g.poly([dir * 6, -1, dir * 28, -13, dir * 24, 5, dir * 10, 7])
-            .fill({ color: 0xffffff, alpha: 0.65 });
-          g.moveTo(0, -2)
-            .lineTo(dir * 17, -20)
-            .lineTo(dir * 39, -18)
-            .stroke({ color: GOLD_BRIGHT, width: 2.2, cap: 'round' });
-        };
-        drawFeatherWing(this.wingLeftGfx, -1);
-        drawFeatherWing(this.wingRightGfx, 1);
-        break;
-      }
+      populateGlintPool(
+        this.wingLeftGlints,
+        baked.glintPoints.filter((pt) => pt.side === 'left'),
+      );
+      populateGlintPool(
+        this.wingRightGlints,
+        baked.glintPoints.filter((pt) => pt.side === 'right'),
+      );
     }
   }
 
   private rebuildOffhand(): void {
     const v = this.visuals;
     const item = v.offhand;
-    const g = this.offhandGfx;
-    g.clear();
+    this.offhandBaseSprite.visible = false;
+    this.offhandBloomSprite.visible = false;
     this.offhandGlow.visible = false;
+    this.offhandGlowStrength = 0;
+    populateGlintPool(this.offhandGlints, []);
 
     if (!item || v.offhandKind === 'none') return;
 
-    const pri = item.visual.primaryColor;
-    const sec = item.visual.secondaryColor;
     const glow = item.visual.glowColor;
     const glowStrength = Math.max(item.visual.glowIntensity, RARITY_CONFIG[item.rarity].paperDollGlow);
+    this.offhandGlowStrength = glowStrength;
 
     if (glowStrength >= 0.3) {
       this.offhandGlow.visible = true;
       this.offhandGlow.tint = glow;
-      this.offhandGlow.scale.set(0.4 + glowStrength * 0.16);
-      this.offhandGlow.alpha = 0.48 + glowStrength * 0.2;
+      this.offhandGlow.scale.set(0.34 + glowStrength * 0.12);
+      this.offhandGlow.alpha = 0.16 + Math.min(1, glowStrength) * 0.06;
     }
 
-    switch (v.offhandKind) {
-      case 'round_shield': {
-        g.circle(0, 0, 12.2)
-          .fill({ color: pri })
-          .stroke({ color: INK_DARK, width: 2.2 });
-        g.circle(0, 0, 9.6)
-          .fill({ color: darkenHex(pri, 0.8) })
-          .stroke({ color: sec, width: 2.0 });
-        g.moveTo(Math.cos(-Math.PI * 0.85) * 7.6, Math.sin(-Math.PI * 0.85) * 7.6)
-          .arc(0, 0, 7.6, -Math.PI * 0.85, -Math.PI * 0.15)
-          .stroke({ color: 0xffffff, width: 1.4, alpha: 0.55 });
-        g.circle(0, 0, 4.2)
-          .fill({ color: glowStrength > 0.3 ? glow : sec })
-          .stroke({ color: INK_DARK, width: 1.2 });
-        g.circle(-1.2, -1.2, 1.3).fill({ color: 0xffffff, alpha: 0.85 });
-        break;
-      }
+    const baked = getBakedOffhandRelic({
+      kind: v.offhandKind as OffhandBakeKind,
+      primaryColor: item.visual.primaryColor,
+      secondaryColor: item.visual.secondaryColor,
+      glowColor: glow,
+      glowIntensity: glowStrength,
+      rarityRank: RARITY_RANK[item.rarity],
+    });
 
-      case 'dragon_tower': {
-        // Proposal 1 Flagship: 龙骨燃血塔盾 — Sculpted dragon-bone horned tower shield with burning crest!
-        // Dark obsidian-crimson forged body
-        g.poly([
-          -12, -15,
-          -6, -21,
-          0, -18,
-          6, -21,
-          12, -15,
-          13.5, 4,
-          7, 14,
-          0, 21,
-          -7, 14,
-          -13.5, 4,
-        ])
-          .fill({ color: 0x1c0c0a })
-          .stroke({ color: INK_WARM, width: 2.6 });
-
-        // Carved ivory-gold dragon-bone outer brow & spiky jaw frame
-        g.poly([
-          -11.5, -14,
-          -6.5, -20.5,
-          0, -16.5,
-          6.5, -20.5,
-          11.5, -14,
-          12.5, 3,
-          0, 19.5,
-          -12.5, 3,
-        ])
-          .fill({ color: darkenHex(pri, 0.72) })
-          .stroke({ color: BONE_IVORY, width: 2.4 });
-
-        // Gold sculpted cheek ridges flanking upper shield
-        g.poly([-12, -13, -15, -19, -7, -18, -8, -9])
-          .fill({ color: GOLD_RICH })
-          .stroke({ color: INK_WARM, width: 1.5 });
-        g.poly([12, -13, 15, -19, 7, -18, 8, -9])
-          .fill({ color: GOLD_RICH })
-          .stroke({ color: INK_WARM, width: 1.5 });
-
-        // Burning molten magma cracks across dark shield face
-        g.moveTo(-7, -10).lineTo(-3, -3).lineTo(-8, 4)
-          .stroke({ color: MAGMA_ORANGE, width: 2.0, cap: 'round' });
-        g.moveTo(7, -10).lineTo(3, -3).lineTo(8, 4)
-          .stroke({ color: MAGMA_ORANGE, width: 2.0, cap: 'round' });
-        g.moveTo(0, 7).lineTo(0, 15)
-          .stroke({ color: GOLD_BRIGHT, width: 2.0, cap: 'round' });
-
-        // Sculpted blazing dragon-crest emblem at center
-        g.poly([0, -11, 6.5, -2, 4, 8, 0, 12, -4, 8, -6.5, -2])
-          .fill({ color: glow })
-          .stroke({ color: GOLD_BRIGHT, width: 1.5 });
-        g.poly([0, -7, 3.5, -1, 0, 7, -3.5, -1])
-          .fill({ color: MAGMA_CORE, alpha: 0.96 });
-        break;
-      }
-
-      case 'holo_shield': {
-        // Astral Saber 6pc: Crisp hexagonal glowing refractive energy shield!
-        const outer: number[] = [];
-        const mid: number[] = [];
-        const inner: number[] = [];
-        for (let i = 0; i < 6; i++) {
-          const a = (i / 6) * TWO_PI - Math.PI * 0.5;
-          outer.push(Math.cos(a) * 15, Math.sin(a) * 17.5);
-          mid.push(Math.cos(a) * 11, Math.sin(a) * 12.8);
-          inner.push(Math.cos(a) * 6, Math.sin(a) * 7);
-        }
-        g.poly(outer)
-          .fill({ color: glow, alpha: 0.32 })
-          .stroke({ color: 0xffffff, width: 2.2, alpha: 0.96 });
-        g.poly(mid)
-          .fill({ color: sec, alpha: 0.24 })
-          .stroke({ color: glow, width: 1.5, alpha: 0.92 });
-        // Refractive radial facets
-        for (let i = 0; i < 6; i++) {
-          const a = (i / 6) * TWO_PI - Math.PI * 0.5;
-          g.moveTo(Math.cos(a) * 6, Math.sin(a) * 7)
-            .lineTo(Math.cos(a) * 15, Math.sin(a) * 17.5)
-            .stroke({ color: 0xffffff, width: 1.0, alpha: 0.65 });
-        }
-        // Central dark-titanium holo emitter hub
-        g.poly(inner)
-          .fill({ color: 0x0f172a, alpha: 0.9 })
-          .stroke({ color: sec, width: 1.6 });
-        g.circle(0, 0, 2.8).fill({ color: 0xffffff });
-        break;
-      }
-
-      case 'spellbook': {
-        // Hovering gilded ancient grimoire with open parchment pages & floating rune diamond
-        g.poly([-14, -7.5, -1, -5.5, -1, 10, -13, 8])
-          .fill({ color: 0xfef3c7 })
-          .stroke({ color: pri, width: 2.4 });
-        g.poly([14, -7.5, 1, -5.5, 1, 10, 13, 8])
-          .fill({ color: 0xfef3c7 })
-          .stroke({ color: pri, width: 2.4 });
-        // Spine & rune script lines
-        g.moveTo(0, -6).lineTo(0, 10).stroke({ color: GOLD_RICH, width: 2.0 });
-        g.moveTo(-10, -3).lineTo(-4, -2).moveTo(-10, 1).lineTo(-4, 2)
-          .moveTo(4, -2).lineTo(10, -3).moveTo(4, 2).lineTo(10, 1)
-          .stroke({ color: darkenHex(pri, 0.65), width: 1.1, alpha: 0.75 });
-        // Levitating arcane gem above open pages
-        g.poly([0, -18, 4.2, -12, 0, -6.5, -4.2, -12])
-          .fill({ color: glow })
-          .stroke({ color: 0xffffff, width: 1.2 });
-        g.circle(0, -12, 1.8).fill({ color: 0xffffff });
-        break;
-      }
-
-      case 'sword_case': {
-        // Celestial Lotus 6pc: 九霄悬浮剑匣 — Ornate open floating jade-gold sword case emitting rays!
-        // Radiant jade rays fanning upward from open case
-        g.poly([-7, -12, -12, -26, -3, -24, 0, -28, 3, -24, 12, -26, 7, -12])
-          .fill({ color: glow, alpha: 0.36 });
-        // Carved hexagonal celadon-gold case body
-        g.poly([-7, -12, 7, -12, 8.5, 11, 0, 17, -8.5, 11])
-          .fill({ color: darkenHex(pri, 0.62) })
-          .stroke({ color: INK_DARK, width: 2.2 });
-        g.poly([-5.5, -10.5, 5.5, -10.5, 6.8, 9.5, 0, 14.5, -6.8, 9.5])
-          .fill({ color: pri })
-          .stroke({ color: GOLD_RICH, width: 1.7 });
-        // Central golden lotus medallion
-        g.circle(0, 1, 3.6).fill({ color: GOLD_BRIGHT }).stroke({ color: GOLD_DEEP, width: 1.1 });
-        g.circle(0, 1, 1.8).fill({ color: glow });
-
-        // 5 gleaming mini immortal sword hilts peeking out in a graceful fan!
-        const hilts = [
-          { x: -5.5, dx: -3.2, len: 9 },
-          { x: -2.8, dx: -1.4, len: 11 },
-          { x: 0, dx: 0, len: 13 },
-          { x: 2.8, dx: 1.4, len: 11 },
-          { x: 5.5, dx: 3.2, len: 9 },
-        ];
-        for (const h of hilts) {
-          g.moveTo(h.x, -12)
-            .lineTo(h.x + h.dx, -12 - h.len)
-            .stroke({ color: 0xffffff, width: 2.0, cap: 'round' });
-          g.moveTo(h.x + h.dx * 0.55 - 2.3, -12 - h.len * 0.55)
-            .lineTo(h.x + h.dx * 0.55 + 2.3, -12 - h.len * 0.55)
-            .stroke({ color: GOLD_BRIGHT, width: 1.7, cap: 'round' });
-        }
-        break;
-      }
-
-      case 'dagger': {
-        g.poly([0, -17, 4.4, -2, 0, 5, -4.4, -2])
-          .fill({ color: glowStrength > 0.35 ? lightenHex(pri, 0.5) : pri })
-          .stroke({ color: INK_DARK, width: 1.8 });
-        g.moveTo(0, -14).lineTo(0, 2).stroke({ color: 0xffffff, width: 1.4, alpha: 0.9 });
-        g.roundRect(-6, 3, 12, 3.2, 1.2).fill({ color: GOLD_RICH }).stroke({ color: INK_DARK, width: 1.1 });
-        g.roundRect(-2.2, 6, 4.4, 6.5, 1.2).fill({ color: 0x1e293b }).stroke({ color: sec, width: 1.0 });
-        break;
-      }
-    }
+    applyBakedLayerToSprite(this.offhandBaseSprite, baked.base);
+    const bloomScale = applyBakedLayerToSprite(this.offhandBloomSprite, baked.bloom);
+    this.offhandBloomScaleX = bloomScale.sx;
+    this.offhandBloomScaleY = bloomScale.sy;
+    populateGlintPool(this.offhandGlints, baked.glintPoints);
   }
 
   private rebuildBoots(): void {
@@ -1773,78 +1704,84 @@ export class PaperDoll {
 
       case 'plate':
       case 'gold': {
-        // Forged knight breastplate bevel + layered rounded pauldrons
+        // Forged knight breastplate bevel + antique-gold filigree rim & faceted chest gem
         g.poly([-10, -9.5, 10, -9.5, 7, 4.5, -7, 4.5])
           .fill({ color: lightenHex(pri, 0.16) })
-          .stroke({ color: sec, width: 1.8 });
+          .stroke({ color: v.armorKind === 'gold' ? GOLD_ANTIQUE : sec, width: 1.8 });
         g.moveTo(0, -9).lineTo(0, 4).stroke({ color: darkenHex(pri, 0.55), width: 1.3 });
+        g.moveTo(-8.2, -8.2).lineTo(8.2, -8.2).stroke({ color: GOLD_PALE, width: 1.0, alpha: 0.65 });
         g.ellipse(-14.5, -7, 7.4, 5.8).fill({ color: sec }).stroke({ color: INK_DARK, width: 1.8 });
         g.ellipse(14.5, -7, 7.4, 5.8).fill({ color: sec }).stroke({ color: INK_DARK, width: 1.8 });
-        g.ellipse(-14.5, -8.5, 4.2, 2.0).fill({ color: 0xffffff, alpha: 0.35 });
-        g.ellipse(14.5, -8.5, 4.2, 2.0).fill({ color: 0xffffff, alpha: 0.35 });
+        g.ellipse(-14.5, -8.5, 4.2, 2.0).fill({ color: 0xffffff, alpha: 0.42 });
+        g.ellipse(14.5, -8.5, 4.2, 2.0).fill({ color: 0xffffff, alpha: 0.42 });
         if (v.armorKind === 'gold') {
-          g.poly([0, -7, 4.5, -2.5, 0, 2, -4.5, -2.5])
-            .fill({ color: 0x34d399 })
-            .stroke({ color: GOLD_BRIGHT, width: 1.5 });
+          drawFacetedGemPixi(g, 0, -2.5, 4.2, 4.6, 0x047857, 0x10b981, 0xa7f3d0, GOLD_BRIGHT);
+          g.circle(-14.5, -6.5, 1.8).fill({ color: RUBY_BRIGHT }).stroke({ color: GOLD_BRIGHT, width: 0.9 });
+          g.circle(14.5, -6.5, 1.8).fill({ color: RUBY_BRIGHT }).stroke({ color: GOLD_BRIGHT, width: 0.9 });
+        } else if (item && RARITY_RANK[item.rarity] >= RARITY_RANK.blue) {
+          drawFacetedGemPixi(g, 0, -2.5, 3.4, 3.8, SAPPHIRE_DEEP, 0x38bdf8, SAPPHIRE_BRIGHT, GOLD_ANTIQUE);
         }
         break;
       }
 
       case 'dragon': {
-        // Proposal 1 Flagship: 赤红龙鳞重甲 — Layered obsidian-crimson scale plate + gold filigree + spiked dragon pauldrons!
-        // Dark obsidian inner scale vest with gold V-filigree breastplate
+        // W3 Jeweled Filigree Chibi Knight: 赤红龙鳞重甲 — Blackened crimson scale plate + antique-gold filigree + faceted ruby chest & shoulder gems!
         g.poly([-11, -10, 11, -10, 8.8, 4.5, 0, 6.2, -8.8, 4.5])
-          .fill({ color: 0x260c0c })
-          .stroke({ color: GOLD_RICH, width: 2.0 });
-        // Layered dragon-scale V-ribs
+          .fill({ color: 0x220a0c })
+          .stroke({ color: GOLD_ANTIQUE, width: 2.0 });
+        // Delicate antique-gold collar scroll & layered dragon-scale V-ribs
+        g.moveTo(-9.5, -8.8).quadraticCurveTo(0, -6.2, 9.5, -8.8)
+          .stroke({ color: GOLD_PALE, width: 1.3, alpha: 0.85, cap: 'round' });
         g.moveTo(-8.5, -6).lineTo(0, -1.5).lineTo(8.5, -6)
-          .stroke({ color: 0xb91c1c, width: 2.4 });
+          .stroke({ color: 0x991b1b, width: 2.4 });
         g.moveTo(-7.5, -1.5).lineTo(0, 3.0).lineTo(7.5, -1.5)
-          .stroke({ color: GOLD_RICH, width: 1.6 });
+          .stroke({ color: GOLD_ANTIQUE, width: 1.6 });
+        g.moveTo(-5.8, -0.8).lineTo(0, 2.2).lineTo(5.8, -0.8)
+          .stroke({ color: GOLD_PALE, width: 0.9, alpha: 0.78 });
 
-        // Massive sculpted spiked dragon pauldrons (dark crimson + beveled gold rim + upward horns!)
+        // Massive sculpted spiked antique-gold dragon pauldrons with inset faceted ruby studs!
         for (const dir of [-1, 1] as const) {
-          // Upward gold shoulder spike
           g.poly([dir * 14, -12, dir * 24, -20.5, dir * 20, -10])
-            .fill({ color: GOLD_RICH })
+            .fill({ color: GOLD_ANTIQUE })
             .stroke({ color: INK_WARM, width: 1.6 });
-          // Layered armored pauldron plate
           g.poly([dir * 9.5, -11.5, dir * 23, -15.5, dir * 22.5, -3.5, dir * 13, 0, dir * 9.5, -2.5])
-            .fill({ color: 0x7f1d1d })
+            .fill({ color: 0x5c1116 })
             .stroke({ color: INK_WARM, width: 2.2 });
           g.poly([dir * 11, -10, dir * 20.5, -13, dir * 20, -5, dir * 12, -2.5])
             .fill({ color: pri })
-            .stroke({ color: GOLD_RICH, width: 1.7 });
-          // Specular gold trim gleam
-          g.moveTo(dir * 12, -10.5).lineTo(dir * 20, -13.2)
-            .stroke({ color: GOLD_BRIGHT, width: 1.2, cap: 'round' });
+            .stroke({ color: GOLD_ANTIQUE, width: 1.7 });
+          // Fine antique-gold bevel gleam & inset faceted shoulder ruby
+          g.moveTo(dir * 11.8, -10.5).lineTo(dir * 20.2, -13.2)
+            .stroke({ color: GOLD_PALE, width: 1.3, cap: 'round' });
+          drawFacetedGemPixi(g, dir * 15.8, -7.8, 2.2, 2.6, RUBY_DEEP, 0xe11d48, RUBY_BRIGHT, GOLD_BRIGHT);
         }
 
-        // Blazing molten magma chest heart & glowing shoulder magma veins!
-        g.poly([0, -8.8, 5.2, -2.5, 0, 3.8, -5.2, -2.5])
-          .fill({ color: MAGMA_ORANGE })
-          .stroke({ color: GOLD_BRIGHT, width: 1.3 });
-        g.poly([0, -5.6, 2.8, -2.5, 0, 0.8, -2.8, -2.5]).fill({ color: MAGMA_CORE });
+        // Faceted glowing ruby heart-gem in sculpted antique-gold chest bezel (matching W3 chibi knight!)
+        drawFacetedGemPixi(g, 0, -2.6, 4.6, 5.4, RUBY_DEEP, 0xef4444, RUBY_BRIGHT, GOLD_BRIGHT);
+        // Fine gold tasset trim glint
+        g.moveTo(-3.4, 14.2).lineTo(0, 15.8).lineTo(3.4, 14.2)
+          .stroke({ color: GOLD_PALE, width: 1.1, alpha: 0.82 });
 
-        // Pulsing additive magma cracks on chest & pauldrons
-        pulse.poly([0, -8.8, 5.4, -2.5, 0, 4.0, -5.4, -2.5]).fill({ color: GOLD_BRIGHT, alpha: 0.92 });
+        // Pulsing additive magma filigree veins on chest & pauldrons
+        pulse.poly([0, -8.4, 5.0, -2.6, 0, 3.2, -5.0, -2.6]).fill({ color: GOLD_BRIGHT, alpha: 0.82 });
         pulse.moveTo(-20, -12.5).lineTo(-13, -5).moveTo(20, -12.5).lineTo(13, -5)
-          .stroke({ color: MAGMA_ORANGE, width: 2.5, cap: 'round' });
+          .stroke({ color: MAGMA_ORANGE, width: 2.2, cap: 'round' });
         pulse.moveTo(-7.5, -6).lineTo(0, -1.5).lineTo(7.5, -6)
-          .stroke({ color: glow, width: 1.8, cap: 'round' });
+          .stroke({ color: glow, width: 1.6, cap: 'round' });
         break;
       }
 
       case 'cyber': {
-        // Astral Saber 6pc: 零式能量脉冲甲 — Dark-titanium mecha plates + cyan/magenta conduits + arc reactor!
+        // Astral Saber 6pc: 零式能量脉冲甲 — Dark-titanium filigree mecha plates + cyan/sapphire faceted core crystal!
         g.poly([-11.5, -10.5, 11.5, -10.5, 9.2, 4.5, -9.2, 4.5])
           .fill({ color: 0x0b1222 })
           .stroke({ color: glow, width: 1.9 });
-        // Chamfered chest panel lines
         g.moveTo(-9, -7).lineTo(-4.5, -3).lineTo(-9, 1.5)
           .moveTo(9, -7).lineTo(4.5, -3).lineTo(9, 1.5)
           .stroke({ color: sec, width: 1.5, cap: 'round' });
-        // Swept mecha shoulder pauldrons
+        // Delicate antique-gold/titanium collar filigree bridge
+        g.moveTo(-9.5, -9.2).lineTo(9.5, -9.2)
+          .stroke({ color: GOLD_PALE, width: 1.1, alpha: 0.72 });
         for (const dir of [-1, 1] as const) {
           g.poly([dir * 10, -11.5, dir * 23, -15, dir * 19.5, -3, dir * 10, -3.5])
             .fill({ color: 0x111c33 })
@@ -1853,58 +1790,55 @@ export class PaperDoll {
             .stroke({ color: glow, width: 2.0, cap: 'round' });
           g.moveTo(dir * 12, -5.5).lineTo(dir * 18.5, -4.5)
             .stroke({ color: sec, width: 1.5, cap: 'round' });
+          drawFacetedGemPixi(g, dir * 15.6, -8.5, 2.0, 2.4, SAPPHIRE_DEEP, 0x38bdf8, 0xe0f2fe, GOLD_ANTIQUE);
         }
-        // Arc reactor core
-        g.circle(0, -3, 4.6).fill({ color: glow }).stroke({ color: 0xffffff, width: 1.2 });
-        g.circle(0, -3, 2.2).fill({ color: 0xffffff });
-        pulse.circle(0, -3, 6.2).stroke({ color: glow, width: 2.2 });
+        // Faceted prismatic sapphire-cyan arc crystal core
+        drawFacetedGemPixi(g, 0, -3, 4.6, 4.6, SAPPHIRE_DEEP, glow, 0xffffff, GOLD_PALE);
+        pulse.circle(0, -3, 6.2).stroke({ color: glow, width: 2.0 });
         pulse.moveTo(-18, -11.5).lineTo(-12, -5.5).moveTo(18, -11.5).lineTo(12, -5.5)
           .stroke({ color: glow, width: 1.8, cap: 'round' });
         break;
       }
 
       case 'lotus': {
-        // Celestial Lotus 6pc: 流云太极仙甲 — Layered jade-gold immortal robe + cloud-scroll pauldrons + Taiji medallion!
+        // Celestial Lotus 6pc: 流云太极仙甲 — Layered jade-gold immortal robe + filigree cloud pauldrons + faceted jade chest gem!
         g.poly([-12.5, -10.5, 12.5, -10.5, 16, 13, 0, 15.5, -16, 13])
           .fill({ color: pri })
           .stroke({ color: INK_DARK, width: 2.1 });
-        // Flowing diagonal gold-trimmed immortal robe lapel
         g.poly([-10, -10.5, 2, -10.5, 10, 6, -4, 6])
           .fill({ color: lightenHex(pri, 0.14) })
-          .stroke({ color: GOLD_BRIGHT, width: 1.8 });
-        g.moveTo(-7.5, -10).lineTo(6.5, 5.5).stroke({ color: GOLD_BRIGHT, width: 2.2 });
-        // Upturned auspicious cloud-scroll golden pauldrons
+          .stroke({ color: GOLD_ANTIQUE, width: 1.8 });
+        g.moveTo(-7.5, -10).lineTo(6.5, 5.5).stroke({ color: GOLD_PALE, width: 2.0 });
         for (const dir of [-1, 1] as const) {
           g.poly([dir * 10.5, -10.5, dir * 21.5, -16.5, dir * 18.5, -4.5, dir * 10, -3.5])
-            .fill({ color: GOLD_RICH })
+            .fill({ color: GOLD_ANTIQUE })
             .stroke({ color: INK_DARK, width: 1.7 });
           g.poly([dir * 12, -9.5, dir * 19, -13.5, dir * 17, -6, dir * 11.5, -5.5])
             .fill({ color: glow, alpha: 0.78 });
+          g.moveTo(dir * 12.2, -10.2).lineTo(dir * 19.6, -14.2)
+            .stroke({ color: GOLD_PALE, width: 1.1, cap: 'round' });
+          drawFacetedGemPixi(g, dir * 15.2, -8.8, 1.9, 2.2, JADE_DEEP, glow, JADE_BRIGHT, GOLD_PALE);
         }
-        // Jade-gold Taiji / Lotus chest medallion
-        g.circle(0, -2.5, 4.5).fill({ color: GOLD_BRIGHT }).stroke({ color: GOLD_DEEP, width: 1.2 });
-        g.moveTo(0, -6)
-          .arc(0, -2.5, 3.5, -Math.PI * 0.5, Math.PI * 0.5)
-          .closePath()
-          .fill({ color: glow });
-        g.circle(0, -4.1, 1.0).fill({ color: 0xffffff });
-        g.circle(0, -0.9, 1.0).fill({ color: GOLD_DEEP });
+        // Faceted imperial emerald-jade lotus medallion in antique-gold bezel
+        drawFacetedGemPixi(g, 0, -2.5, 4.4, 4.8, JADE_DEEP, glow, JADE_BRIGHT, GOLD_BRIGHT);
         pulse.circle(0, -2.5, 5.8).stroke({ color: glow, width: 2.0 });
         break;
       }
 
       case 'thunder': {
-        // Asgard Thunder: Royal-indigo Norse cuirass + gold medallions + lightning bolt inlay
+        // Asgard Thunder: Royal-indigo Norse cuirass + antique-gold filigree pauldrons + faceted sapphire storm gem
         g.poly([-10.5, -9.5, 10.5, -9.5, 8.5, 4.5, -8.5, 4.5])
           .fill({ color: pri })
-          .stroke({ color: GOLD_RICH, width: 2.0 });
+          .stroke({ color: GOLD_ANTIQUE, width: 2.0 });
         for (const dir of [-1, 1] as const) {
           g.poly([dir * 10, -11.5, dir * 22, -16, dir * 19.5, -3.5, dir * 10, -3])
-            .fill({ color: GOLD_RICH })
+            .fill({ color: GOLD_ANTIQUE })
             .stroke({ color: INK_DARK, width: 1.9 });
           g.poly([dir * 11.5, -9.5, dir * 19, -13, dir * 17, -5.5, dir * 11.5, -5])
             .fill({ color: 0x312e81 });
-          g.circle(dir * 5.2, -5.5, 2.2).fill({ color: GOLD_BRIGHT }).stroke({ color: GOLD_DEEP, width: 1.0 });
+          g.moveTo(dir * 11.5, -11.2).lineTo(dir * 20.5, -14.6)
+            .stroke({ color: GOLD_PALE, width: 1.2, cap: 'round' });
+          drawFacetedGemPixi(g, dir * 5.6, -5.5, 2.0, 2.2, SAPPHIRE_DEEP, 0x60a5fa, SAPPHIRE_BRIGHT, GOLD_BRIGHT);
         }
         g.moveTo(-2.5, -8).lineTo(2.5, -2.5).lineTo(-1.8, -1.5).lineTo(3, 4)
           .stroke({ color: GOLD_BRIGHT, width: 2.5, cap: 'round' });
@@ -1913,7 +1847,7 @@ export class PaperDoll {
       }
 
       case 'abyss': {
-        // Abyss Reaper: Jagged obsidian-violet shadow plate + cruel spiked pauldrons + crimson soul core
+        // Abyss Reaper: Jagged obsidian-violet shadow plate + antique-silver/gold rim + faceted amethyst-ruby soul core
         g.poly([-11, -9.5, 11, -9.5, 9, 5, -9, 5])
           .fill({ color: 0x160a24 })
           .stroke({ color: glow, width: 1.9 });
@@ -1923,10 +1857,9 @@ export class PaperDoll {
             .stroke({ color: INK_DARK, width: 2.0 });
           g.moveTo(dir * 11, -9.5).lineTo(dir * 21.5, -15.5)
             .stroke({ color: sec, width: 1.6, cap: 'round' });
+          drawFacetedGemPixi(g, dir * 15.2, -8.4, 1.9, 2.3, 0x6b21a8, sec, 0xfda4af, GOLD_ANTIQUE);
         }
-        g.poly([0, -7.8, 4.4, -2.2, 0, 3.6, -4.4, -2.2])
-          .fill({ color: sec })
-          .stroke({ color: 0xffffff, width: 1.1 });
+        drawFacetedGemPixi(g, 0, -2.2, 4.2, 5.2, 0x581c87, sec, 0xfbcfe8, GOLD_ANTIQUE);
         pulse.poly([0, -7.8, 4.8, -2.2, 0, 3.8, -4.8, -2.2]).fill({ color: glow, alpha: 0.82 });
         break;
       }
@@ -1992,8 +1925,7 @@ export class PaperDoll {
       }
 
       case 'dragon': {
-        // Proposal 1 Flagship: 炎皇龙角冠 — Sculpted sweeping crimson-gold dragon-horned crown helm!
-        // Dark-crimson forged dome with gold filigree cheek-guards & shadowed visor brow
+        // W3 Jeweled Filigree Flagship: 炎皇龙角冠 — Sculpted dark-crimson dragon helm + antique-gold filigree & faceted crown ruby!
         g.moveTo(Math.cos(Math.PI * 0.98) * 16.4, -2 + Math.sin(Math.PI * 0.98) * 16.4)
           .arc(0, -2, 16.4, Math.PI * 0.98, Math.PI * 0.02)
           .lineTo(16, 4.5)
@@ -2003,68 +1935,67 @@ export class PaperDoll {
           .lineTo(-11, 9.5)
           .lineTo(-16, 4.5)
           .closePath()
-          .fill({ color: 0x7f1d1d })
+          .fill({ color: 0x6b141a })
           .stroke({ color: INK_WARM, width: 2.4 });
 
         // Shadowed fierce brow-visor recess
         g.poly([-12.5, -3.5, 0, -1.0, 12.5, -3.5, 11.5, 4.8, 0, 3.2, -11.5, 4.8])
           .fill({ color: 0x110708, alpha: 0.94 });
 
-        // Ornate antique-gold brow-band, cheek plates & nasal bridge!
+        // Ornate antique-gold brow-band, cheek filigree & nasal bridge
         g.poly([-15.8, -5.5, 0, -2.2, 15.8, -5.5, 14.5, -1.5, 0, 1.5, -14.5, -1.5])
-          .fill({ color: GOLD_RICH })
+          .fill({ color: GOLD_ANTIQUE })
           .stroke({ color: INK_WARM, width: 1.6 });
+        g.moveTo(-13.8, -4.4).lineTo(0, -1.3).lineTo(13.8, -4.4)
+          .stroke({ color: GOLD_PALE, width: 1.1, alpha: 0.88, cap: 'round' });
         g.poly([-2.4, -3, 2.4, -3, 1.6, 5.2, 0, 7.2, -1.6, 5.2])
-          .fill({ color: GOLD_RICH })
+          .fill({ color: GOLD_ANTIQUE })
           .stroke({ color: INK_WARM, width: 1.2 });
 
-        // Massive sweeping curved gold-crimson dragon horns with segmented ridges!
+        // Massive sweeping curved antique-gold dragon horns with fine highlights
         for (const dir of [-1, 1] as const) {
           g.moveTo(dir * 9.5, -11.5)
             .quadraticCurveTo(dir * 22, -17, dir * 27, -30)
             .quadraticCurveTo(dir * 23, -12, dir * 13.5, -6.5)
             .closePath()
-            .fill({ color: GOLD_RICH })
+            .fill({ color: GOLD_ANTIQUE })
             .stroke({ color: INK_WARM, width: 2.0 });
-          // Glowing fiery horn tip & inner crimson ridge
           g.moveTo(dir * 13, -10.5)
             .quadraticCurveTo(dir * 21.5, -16.5, dir * 26.2, -28.5)
-            .stroke({ color: GOLD_BRIGHT, width: 1.8, cap: 'round' });
+            .stroke({ color: GOLD_PALE, width: 1.7, cap: 'round' });
           g.moveTo(dir * 16, -12).lineTo(dir * 19.5, -10)
             .moveTo(dir * 19.5, -17).lineTo(dir * 22.5, -15)
             .stroke({ color: GOLD_DEEP, width: 1.4 });
         }
 
-        // Towering sculpted golden crown crest + blazing crimson-gold diamond gem
-        g.poly([0, -25.5, 6.2, -13, 3.2, -6.5, -3.2, -6.5, -6.2, -13])
-          .fill({ color: GOLD_RICH })
+        // Towering sculpted antique-gold crown crest + faceted teardrop ruby centerpiece!
+        g.poly([0, -25.8, 6.4, -13, 3.4, -6.5, -3.4, -6.5, -6.4, -13])
+          .fill({ color: GOLD_ANTIQUE })
           .stroke({ color: INK_WARM, width: 1.7 });
-        g.poly([0, -21.5, 3.8, -13, 0, -8.5, -3.8, -13])
-          .fill({ color: glow })
-          .stroke({ color: GOLD_BRIGHT, width: 1.2 });
-        g.circle(0, -13.5, 1.5).fill({ color: MAGMA_CORE });
+        g.moveTo(0, -24.5).lineTo(4.8, -13).moveTo(0, -24.5).lineTo(-4.8, -13)
+          .stroke({ color: GOLD_PALE, width: 1.0, alpha: 0.8 });
+        drawFacetedGemPixi(g, 0, -13.6, 3.5, 5.0, RUBY_DEEP, 0xef4444, RUBY_BRIGHT, GOLD_BRIGHT);
         break;
       }
 
       case 'cyber': {
-        // Astral Saber 6pc: 赛博光脉战术盔 — Dark-titanium angular helm + electric-cyan wrap visor!
+        // Astral Saber 6pc: 赛博光脉战术盔 — Dark-titanium angular helm + faceted sapphire forehead gem + cyan visor!
         g.roundRect(-16.4, -17, 32.8, 22.8, 10.5)
           .fill({ color: 0x0f172a })
           .stroke({ color: INK_DARK, width: 2.2 });
-        // Metallic titanium crown ridge + forehead telemetry strip
-        g.poly([-5, -17, 5, -17, 3.2, -6, -3.2, -6])
+        g.poly([-5.2, -17, 5.2, -17, 3.4, -6, -3.4, -6])
           .fill({ color: 0x1e293b })
-          .stroke({ color: sec, width: 1.3 });
-        g.roundRect(-1.8, -14, 3.6, 5, 1.2).fill({ color: glow });
-        // Swept twin cyber antenna ear fins
+          .stroke({ color: GOLD_ANTIQUE, width: 1.3 });
+        drawFacetedGemPixi(g, 0, -11.5, 2.8, 3.6, SAPPHIRE_DEEP, glow, 0xe0f2fe, GOLD_PALE);
         for (const dir of [-1, 1] as const) {
           g.poly([dir * 15, -7, dir * 24.5, -17.5, dir * 19.5, -0.5])
             .fill({ color: 0x1e293b })
             .stroke({ color: glow, width: 1.7 });
           g.moveTo(dir * 16.5, -7.5).lineTo(dir * 23, -15.5)
             .stroke({ color: 0xc026d3, width: 1.4, cap: 'round' });
+          g.moveTo(dir * 15.8, -5.5).lineTo(dir * 22.2, -13.2)
+            .stroke({ color: GOLD_PALE, width: 0.9, alpha: 0.72, cap: 'round' });
         }
-        // Electric-cyan wrap-around holographic lens visor!
         g.roundRect(-12.5, -3.2, 26, 7.6, 3.8)
           .fill({ color: 0x050811 })
           .stroke({ color: glow, width: 2.2 });
@@ -2074,49 +2005,45 @@ export class PaperDoll {
       }
 
       case 'lotus': {
-        // Celestial Lotus 6pc: 玉莲星冠 — Layered blooming celadon-jade lotus crown + ornate gold hairpin!
-        // Gold filigree headband
+        // Celestial Lotus 6pc: 玉莲星冠 — Antique-gold filigree lotus crown + faceted imperial jade cabochon!
         g.roundRect(-14.8, -14.5, 29.6, 5.4, 2.2)
-          .fill({ color: GOLD_RICH })
+          .fill({ color: GOLD_ANTIQUE })
           .stroke({ color: INK_DARK, width: 1.6 });
-        g.moveTo(-12, -12.6).lineTo(12, -12.6)
-          .stroke({ color: GOLD_BRIGHT, width: 1.3 });
-        // Horizontal golden jade-tipped hairpin bar
+        g.moveTo(-12.5, -12.6).lineTo(12.5, -12.6)
+          .stroke({ color: GOLD_PALE, width: 1.3 });
         g.moveTo(-22, -15.5).lineTo(22, -15.5)
           .stroke({ color: GOLD_BRIGHT, width: 2.6, cap: 'round' });
-        g.circle(-22.5, -15.5, 2.4).fill({ color: glow }).stroke({ color: GOLD_BRIGHT, width: 1.2 });
-        g.circle(22.5, -15.5, 2.4).fill({ color: glow }).stroke({ color: GOLD_BRIGHT, width: 1.2 });
-        // 5 layered blooming jade-gold lotus petals
-        g.poly([-12, -13.5, -14, -22, -6, -15.5]).fill({ color: pri }).stroke({ color: GOLD_BRIGHT, width: 1.3 });
-        g.poly([12, -13.5, 14, -22, 6, -15.5]).fill({ color: pri }).stroke({ color: GOLD_BRIGHT, width: 1.3 });
-        g.poly([-7.5, -13, -7.5, -25, -1.5, -15]).fill({ color: lightenHex(pri, 0.2) }).stroke({ color: GOLD_BRIGHT, width: 1.3 });
-        g.poly([7.5, -13, 7.5, -25, 1.5, -15]).fill({ color: lightenHex(pri, 0.2) }).stroke({ color: GOLD_BRIGHT, width: 1.3 });
-        g.poly([0, -29.5, 5.2, -16, 0, -11.5, -5.2, -16])
-          .fill({ color: glow })
-          .stroke({ color: GOLD_BRIGHT, width: 1.6 });
-        g.circle(0, -16.5, 2.0).fill({ color: 0xffffff, alpha: 0.92 });
+        g.circle(-22.5, -15.5, 2.4).fill({ color: glow }).stroke({ color: GOLD_PALE, width: 1.2 });
+        g.circle(22.5, -15.5, 2.4).fill({ color: glow }).stroke({ color: GOLD_PALE, width: 1.2 });
+        g.poly([-12, -13.5, -14, -22, -6, -15.5]).fill({ color: pri }).stroke({ color: GOLD_PALE, width: 1.3 });
+        g.poly([12, -13.5, 14, -22, 6, -15.5]).fill({ color: pri }).stroke({ color: GOLD_PALE, width: 1.3 });
+        g.poly([-7.5, -13, -7.5, -25, -1.5, -15]).fill({ color: lightenHex(pri, 0.2) }).stroke({ color: GOLD_PALE, width: 1.3 });
+        g.poly([7.5, -13, 7.5, -25, 1.5, -15]).fill({ color: lightenHex(pri, 0.2) }).stroke({ color: GOLD_PALE, width: 1.3 });
+        g.poly([0, -29.5, 5.6, -16, 0, -11.5, -5.6, -16])
+          .fill({ color: GOLD_ANTIQUE })
+          .stroke({ color: GOLD_PALE, width: 1.4 });
+        drawFacetedGemPixi(g, 0, -17.5, 3.6, 5.2, JADE_DEEP, glow, JADE_BRIGHT, GOLD_PALE);
         break;
       }
 
       case 'reaper': {
-        // Abyss Reaper 4pc: 深渊骷髅兜帽 — Pointed dark-violet shadow cowl + rune border + bone clasp!
+        // Abyss Reaper 4pc: 深渊骷髅兜帽 — Shadow cowl + filigree violet trim + faceted amethyst-crimson hood gem!
         g.poly([-17.5, 6.5, -18.5, -9, -11, -21, 0, -26.5, 11.5, -20.5, 18.5, -8.5, 17.5, 6.5, 12.5, -4, -12.5, -4])
           .fill({ color: 0x160a24 })
           .stroke({ color: INK_DARK, width: 2.3 });
-        // Violet-crimson rune embroidery along hood rim
         g.moveTo(-14.5, 3)
           .lineTo(-14, -10)
           .lineTo(0, -22.5)
           .lineTo(14, -10)
           .lineTo(14.5, 3)
           .stroke({ color: glow, width: 1.8, cap: 'round' });
-        // Deep abyssal shadow under cowl
         g.roundRect(-11.5, -4.5, 23, 11.8, 4.5).fill({ color: 0x05020a, alpha: 0.96 });
+        drawFacetedGemPixi(g, 0, -15.5, 3.0, 4.0, 0x581c87, sec, 0xfda4af, GOLD_ANTIQUE);
         break;
       }
 
       case 'thunder': {
-        // Asgard Thunder 4pc: 雷角战神头盔 — Forged indigo Norse helm + multi-feathered golden wing-horns!
+        // Asgard Thunder 4pc: 雷角战神头盔 — Forged indigo Norse helm + antique-gold filigree & faceted sapphire crest gem!
         g.moveTo(-16.2, -2)
           .arc(0, -2, 16.2, Math.PI, 0)
           .lineTo(16, 2)
@@ -2125,10 +2052,10 @@ export class PaperDoll {
           .fill({ color: pri })
           .stroke({ color: INK_DARK, width: 2.2 });
         g.roundRect(-16, -5.5, 32, 4.6, 1.8)
-          .fill({ color: GOLD_RICH })
+          .fill({ color: GOLD_ANTIQUE })
           .stroke({ color: INK_DARK, width: 1.3 });
+        g.moveTo(-14, -4.0).lineTo(14, -4.0).stroke({ color: GOLD_PALE, width: 1.0, alpha: 0.82 });
         g.poly([-2, -3, 2, -3, 1.4, 5, -1.4, 5]).fill({ color: GOLD_BRIGHT });
-        // Sweeping feathered Valkyrie golden wing-horns
         for (const dir of [-1, 1] as const) {
           g.poly([dir * 12, -10, dir * 27, -25, dir * 23, -15, dir * 25.5, -11, dir * 19, -8, dir * 14, -3])
             .fill({ color: GOLD_BRIGHT })
@@ -2136,11 +2063,12 @@ export class PaperDoll {
           g.moveTo(dir * 13.5, -9).lineTo(dir * 24.5, -21.5)
             .stroke({ color: 0xffffff, width: 1.2, cap: 'round' });
         }
+        drawFacetedGemPixi(g, 0, -10.5, 3.0, 3.8, SAPPHIRE_DEEP, 0x60a5fa, SAPPHIRE_BRIGHT, GOLD_PALE);
         break;
       }
 
       case 'gold_crown': {
-        // Greed Dragon 3pc: 黄金龙王冠 — Sculpted 5-spire forged royal gold crown with faceted gems!
+        // Greed Dragon 3pc: 黄金龙王冠 — Sculpted 5-spire antique-gold filigree crown with faceted jewel trio!
         g.poly([
           -15, -8.5,
           -17.5, -22,
@@ -2152,18 +2080,14 @@ export class PaperDoll {
           17.5, -22,
           15, -8.5,
         ])
-          .fill({ color: GOLD_RICH })
+          .fill({ color: GOLD_ANTIQUE })
           .stroke({ color: INK_WARM, width: 2.1 });
-        // Base filigree rim
         g.roundRect(-15.5, -11.5, 31, 4.2, 1.6)
           .fill({ color: GOLD_BRIGHT })
           .stroke({ color: GOLD_DEEP, width: 1.3 });
-        // Faceted treasure gems (center emerald + flanking rubies & sapphires)
-        g.poly([0, -20.5, 3.8, -15.5, 0, -11.5, -3.8, -15.5])
-          .fill({ color: 0x34d399 })
-          .stroke({ color: 0xffffff, width: 1.1 });
-        g.circle(-9.5, -14.2, 2.4).fill({ color: 0xf43f5e }).stroke({ color: GOLD_BRIGHT, width: 1.0 });
-        g.circle(9.5, -14.2, 2.4).fill({ color: 0x38bdf8 }).stroke({ color: GOLD_BRIGHT, width: 1.0 });
+        drawFacetedGemPixi(g, 0, -16.0, 3.8, 4.6, 0x047857, 0x34d399, 0xd1fae5, GOLD_PALE);
+        drawFacetedGemPixi(g, -9.5, -14.2, 2.4, 2.8, RUBY_DEEP, 0xf43f5e, RUBY_BRIGHT, GOLD_PALE);
+        drawFacetedGemPixi(g, 9.5, -14.2, 2.4, 2.8, SAPPHIRE_DEEP, 0x38bdf8, SAPPHIRE_BRIGHT, GOLD_PALE);
         break;
       }
     }
@@ -2198,350 +2122,13 @@ export class PaperDoll {
 
   private rebuildWeapon(): void {
     const v = this.visuals;
-    const g = this.weaponGfx;
-    g.clear();
-    this.weaponGlowA.visible = false;
-    this.weaponGlowB.visible = false;
+    const baked = getBakedWeaponRelic(buildWeaponBakeParams(v));
 
-    const pri = v.weaponPrimary;
-    const sec = v.weaponSecondary;
-    const glow = v.weaponGlowColor;
-    const glowStr = v.weaponGlow;
-
-    switch (v.weaponArchetype) {
-      case 'saber': {
-        // Sculpted hilt & pommel
-        g.roundRect(-9.5, -2.6, 12, 5.2, 2)
-          .fill({ color: v.isGreedSaber ? GOLD_DEEP : 0x1e293b })
-          .stroke({ color: INK_DARK, width: 1.5 });
-        g.circle(-10, 0, 2.8)
-          .fill({ color: v.isGreedSaber ? 0x34d399 : sec })
-          .stroke({ color: GOLD_BRIGHT, width: 1.2 });
-
-        if (v.isGreedSaber) {
-          // Royal gold-emerald winged crossguard
-          g.poly([1, -9.5, 7, -5.5, 7, 5.5, 1, 9.5, 4, 0])
-            .fill({ color: GOLD_RICH })
-            .stroke({ color: INK_WARM, width: 1.5 });
-          g.circle(4.5, 0, 2.2).fill({ color: 0x34d399 });
-        } else {
-          g.roundRect(1.8, -7, 4.8, 14, 2)
-            .fill({ color: sec })
-            .stroke({ color: INK_DARK, width: 1.4 });
-        }
-
-        if (v.isPlasmaBlade) {
-          // Iconic blazing LIGHTSABER: feathered plasma aura + saturated sheath + razor-white laser core!
-          g.roundRect(6, -6.2, 48, 12.4, 6.2).fill({ color: glow, alpha: 0.42 });
-          g.roundRect(6, -3.7, 46, 7.4, 3.7).fill({ color: glow, alpha: 0.95 });
-          g.roundRect(7, -1.7, 43.5, 3.4, 1.7).fill({ color: 0xffffff, alpha: 1.0 });
-
-          this.weaponGlowA.visible = true;
-          this.weaponGlowA.tint = glow;
-          this.weaponGlowA.position.set(29, 0);
-          this.weaponGlowA.scale.set(0.82, 0.25);
-        } else {
-          // Crisp forged metallic sword with dark-ink outline & bright fuller
-          g.poly([6, -4.5, 43, -3.3, 52, 0, 43, 3.3, 6, 4.5])
-            .fill({ color: pri })
-            .stroke({ color: INK_DARK, width: 1.8 });
-          g.poly([7, -3.6, 42, -2.5, 49, 0, 7, 0])
-            .fill({ color: lightenHex(pri, 0.28), alpha: 0.72 });
-          g.moveTo(8, 0).lineTo(45, 0).stroke({ color: glowStr >= 0.25 ? glow : 0xffffff, width: 1.6, alpha: 0.9 });
-          if (glowStr >= 0.28) {
-            this.weaponGlowA.visible = true;
-            this.weaponGlowA.tint = glow;
-            this.weaponGlowA.position.set(27, 0);
-            this.weaponGlowA.scale.set(0.55, 0.17);
-          }
-        }
-        break;
-      }
-
-      case 'doublesaber': {
-        // Astral Saber 6pc: Machined twin-emitter hilt + ultra-long dual cyan-magenta plasma blades!
-        g.roundRect(-12, -3.6, 24, 7.2, 2.5)
-          .fill({ color: 0x0f172a })
-          .stroke({ color: INK_DARK, width: 1.8 });
-        // Emitter shrouds & cyan/magenta grip rings
-        g.poly([8, -5.8, 13.5, -4.2, 13.5, 4.2, 8, 5.8]).fill({ color: 0x334155 }).stroke({ color: glow, width: 1.3 });
-        g.poly([-8, -5.8, -13.5, -4.2, -13.5, 4.2, -8, 5.8]).fill({ color: 0x334155 }).stroke({ color: sec, width: 1.3 });
-        g.circle(0, 0, 3.0).fill({ color: glow }).stroke({ color: 0xffffff, width: 1.0 });
-
-        // Forward blazing plasma blade (+X)
-        g.roundRect(12, -6.2, 42, 12.4, 6.2).fill({ color: glow, alpha: 0.42 });
-        g.roundRect(12, -3.6, 40, 7.2, 3.6).fill({ color: glow, alpha: 0.96 });
-        g.roundRect(12.5, -1.7, 38, 3.4, 1.7).fill({ color: 0xffffff, alpha: 1.0 });
-
-        // Rear blazing plasma blade (-X, vivid dual-color magenta accent!)
-        const secondCol = sec !== pri ? sec : glow;
-        g.roundRect(-54, -6.2, 42, 12.4, 6.2).fill({ color: secondCol, alpha: 0.42 });
-        g.roundRect(-52, -3.6, 40, 7.2, 3.6).fill({ color: secondCol, alpha: 0.96 });
-        g.roundRect(-50.5, -1.7, 38, 3.4, 1.7).fill({ color: 0xffffff, alpha: 1.0 });
-
-        this.weaponGlowA.visible = true;
-        this.weaponGlowA.tint = glow;
-        this.weaponGlowA.position.set(32, 0);
-        this.weaponGlowA.scale.set(0.74, 0.24);
-
-        this.weaponGlowB.visible = true;
-        this.weaponGlowB.tint = secondCol;
-        this.weaponGlowB.position.set(-32, 0);
-        this.weaponGlowB.scale.set(0.74, 0.24);
-        break;
-      }
-
-      case 'greatsword': {
-        if (v.isScytheWeapon) {
-          // Abyss Reaper 4pc: 虚空死神镰刀 — Wicked curved obsidian-violet & crimson-edged Reaper Scythe!
-          // Long dark-obsidian spiked polearm shaft
-          g.roundRect(-18, -2.5, 62, 5.0, 2)
-            .fill({ color: 0x1a0b2e })
-            .stroke({ color: INK_DARK, width: 1.8 });
-          // Crimson grip wraps & pommel spike
-          g.poly([-18, -2.5, -26, 0, -18, 2.5]).fill({ color: sec }).stroke({ color: INK_DARK, width: 1.2 });
-          g.moveTo(-6, -2.5).lineTo(-3, 2.5).moveTo(2, -2.5).lineTo(5, 2.5)
-            .stroke({ color: sec, width: 1.6 });
-          // Ornate skull-collar socket at scythe head
-          g.circle(40, 0, 5.5).fill({ color: 0x3b0764 }).stroke({ color: GOLD_RICH, width: 1.8 });
-          g.circle(40, 0, 2.4).fill({ color: sec });
-
-          // Sweeping massive curved crescent scythe blade curving forward & down!
-          g.moveTo(41, -4)
-            .quadraticCurveTo(56, -6, 61, 8)
-            .quadraticCurveTo(56, 25, 36, 33)
-            .quadraticCurveTo(47, 19, 46, 9)
-            .quadraticCurveTo(45, 3, 37, 2)
-            .closePath()
-            .fill({ color: 0x2e1065 })
-            .stroke({ color: INK_DARK, width: 2.2 });
-          // Blazing crimson-violet razor inner edge!
-          g.moveTo(46, 5)
-            .quadraticCurveTo(52, 16, 37, 32)
-            .quadraticCurveTo(55, 22, 58, 8)
-            .stroke({ color: sec, width: 3.0, cap: 'round' });
-          g.moveTo(48, 7)
-            .quadraticCurveTo(52, 17, 39, 30)
-            .stroke({ color: 0xffffff, width: 1.3, alpha: 0.92, cap: 'round' });
-
-          this.weaponGlowA.visible = true;
-          this.weaponGlowA.tint = glow;
-          this.weaponGlowA.position.set(48, 12);
-          this.weaponGlowA.scale.set(0.68, 0.62);
-          this.weaponGlowB.visible = true;
-          this.weaponGlowB.tint = sec;
-          this.weaponGlowB.position.set(40, 0);
-          this.weaponGlowB.scale.set(0.32);
-        } else if (v.isDragonGreatsword) {
-          // Proposal 1 Flagship: 真龙烈焰巨刃 — Colossal notched obsidian-magma Dragon Greatsword!
-          // Pommel & dark wrapped grip
-          g.roundRect(-14, -3.2, 15, 6.4, 2.2)
-            .fill({ color: 0x1c1210 })
-            .stroke({ color: GOLD_RICH, width: 1.6 });
-          g.poly([-14, -4, -20, 0, -14, 4, -12, 0])
-            .fill({ color: GOLD_RICH })
-            .stroke({ color: INK_WARM, width: 1.4 });
-          // Sweeping horned dragon-wing crossguard with burning heart gem
-          g.poly([0, -14, 9, -8.5, 11, -5, 11, 5, 9, 8.5, 0, 14, 4.5, 0])
-            .fill({ color: GOLD_RICH })
-            .stroke({ color: INK_WARM, width: 2.0 });
-          g.poly([2.5, -10.5, 7.5, -6.5, 6, 0, 7.5, 6.5, 2.5, 10.5])
-            .stroke({ color: GOLD_BRIGHT, width: 1.2 });
-          g.circle(5.5, 0, 3.0).fill({ color: MAGMA_ORANGE }).stroke({ color: GOLD_BRIGHT, width: 1.1 });
-
-          // Colossal notched obsidian-crimson broad blade with jagged molten teeth!
-          g.poly([
-            8, -8.5,
-            22, -9.8,
-            26, -7.2,
-            34, -10.8,
-            49, -9.2,
-            65, 0,
-            49, 9.2,
-            34, 10.8,
-            26, 7.2,
-            22, 9.8,
-            8, 8.5,
-          ])
-            .fill({ color: 0x26100e })
-            .stroke({ color: INK_WARM, width: 2.4 });
-
-          // Blazing molten orange-gold heated bevel edges
-          g.poly([
-            10, -7.2,
-            22, -8.2,
-            34, -9.0,
-            48, -7.5,
-            62, 0,
-            48, 7.5,
-            34, 9.0,
-            22, 8.2,
-            10, 7.2,
-          ])
-            .fill({ color: MAGMA_ORANGE, alpha: 0.92 })
-            .stroke({ color: GOLD_BRIGHT, width: 1.6 });
-
-          // Dark obsidian dragon-scale central spine islands framing molten veins
-          g.poly([11, -4.4, 24, -4.8, 28, -2.5, 11, -2.2]).fill({ color: 0x2c110d, alpha: 0.85 });
-          g.poly([11, 4.4, 24, 4.8, 28, 2.5, 11, 2.2]).fill({ color: 0x2c110d, alpha: 0.85 });
-
-          // Incandescent white-gold fiery core running cleanly to the tip!
-          g.poly([11, -2.8, 48, -2.4, 58, 0, 48, 2.4, 11, 2.8])
-            .fill({ color: GOLD_BRIGHT, alpha: 0.96 });
-          g.poly([13, -1.4, 46, -1.1, 53, 0, 46, 1.1, 13, 1.4])
-            .fill({ color: MAGMA_CORE, alpha: 1.0 });
-
-          this.weaponGlowA.visible = true;
-          this.weaponGlowA.tint = MAGMA_ORANGE;
-          this.weaponGlowA.position.set(36, 0);
-          this.weaponGlowA.scale.set(1.02, 0.42);
-          this.weaponGlowB.visible = true;
-          this.weaponGlowB.tint = GOLD_BRIGHT;
-          this.weaponGlowB.position.set(52, 0);
-          this.weaponGlowB.scale.set(0.45, 0.24);
-        } else {
-          // Heavy forged Greatsword (Iron / Frost / Generic)
-          g.roundRect(-12, -3, 14, 6, 2)
-            .fill({ color: 0x1e293b })
-            .stroke({ color: INK_DARK, width: 1.5 });
-          g.poly([1, -11.5, 8.5, -7, 8.5, 7, 1, 11.5, 4, 0])
-            .fill({ color: sec })
-            .stroke({ color: INK_DARK, width: 1.6 });
-          g.poly([7, -8.2, 46, -9.4, 61, 0, 46, 9.4, 7, 8.2])
-            .fill({ color: pri })
-            .stroke({ color: INK_DARK, width: 2.2 });
-          g.poly([9, -6.8, 45, -7.8, 57, 0, 9, 0])
-            .fill({ color: lightenHex(pri, 0.24), alpha: 0.65 });
-          g.poly([11, -3.2, 46, -2.5, 54, 0, 46, 2.5, 11, 3.2]).fill({
-            color: glowStr >= 0.3 ? glow : lightenHex(pri, 0.35),
-            alpha: 0.95,
-          });
-          g.moveTo(13, 0).lineTo(49, 0).stroke({ color: 0xffffff, width: 1.8, alpha: 0.92 });
-
-          if (glowStr >= 0.3) {
-            this.weaponGlowA.visible = true;
-            this.weaponGlowA.tint = glow;
-            this.weaponGlowA.position.set(35, 0);
-            this.weaponGlowA.scale.set(0.9, 0.38);
-          }
-        }
-        break;
-      }
-
-      case 'hammer': {
-        // Heavy Runic Thunder / Forged Warhammer (with Asgard Mjolnir upgrade!)
-        g.roundRect(-12, -2.8, 40, 5.6, 2)
-          .fill({ color: v.isAsgardHammer ? 0x3b2618 : 0x334155 })
-          .stroke({ color: INK_DARK, width: 1.6 });
-        g.circle(-13, 0, 3.0).fill({ color: GOLD_RICH }).stroke({ color: INK_DARK, width: 1.3 });
-
-        // Massive chamfered warhammer head
-        g.poly([21, -14.5, 42, -14.5, 46.5, -10, 46.5, 10, 42, 14.5, 21, 14.5, 18, 10, 18, -10])
-          .fill({ color: pri })
-          .stroke({ color: INK_DARK, width: 2.3 });
-        // Thick gilded bevel end-caps & top highlight facet
-        g.poly([22, -13, 41, -13, 44.5, -9.5, 44.5, -4, 19.5, -4, 19.5, -9.5])
-          .fill({ color: lightenHex(pri, 0.22), alpha: 0.72 });
-        g.roundRect(17.5, -15, 5, 30, 1.8).fill({ color: GOLD_RICH }).stroke({ color: INK_DARK, width: 1.3 });
-        g.roundRect(41, -15, 5, 30, 1.8).fill({ color: GOLD_RICH }).stroke({ color: INK_DARK, width: 1.3 });
-
-        // Glowing lightning / Nordic rune crest on hammer face
-        g.moveTo(27, -7.5).lineTo(35, -1.5).lineTo(29.5, 1).lineTo(37.5, 8)
-          .stroke({ color: v.isAsgardHammer ? GOLD_BRIGHT : glow, width: 3.0, cap: 'round' });
-        g.moveTo(27, -7.5).lineTo(35, -1.5).lineTo(29.5, 1).lineTo(37.5, 8)
-          .stroke({ color: 0xffffff, width: 1.2, cap: 'round' });
-
-        if (glowStr >= 0.25) {
-          this.weaponGlowA.visible = true;
-          this.weaponGlowA.tint = glow;
-          this.weaponGlowA.position.set(32, 0);
-          this.weaponGlowA.scale.set(0.62, 0.58);
-        }
-        break;
-      }
-
-      case 'staff': {
-        // Tall forged elemental crystal staff with sculpted gold prongs & floating gem
-        g.roundRect(-15, -2.6, 50, 5.2, 2.2)
-          .fill({ color: pri })
-          .stroke({ color: INK_DARK, width: 1.7 });
-        g.roundRect(26, -3.6, 6, 7.2, 1.5).fill({ color: GOLD_RICH }).stroke({ color: INK_DARK, width: 1.2 });
-        // Ornate curved cradle prongs
-        g.poly([31, -2.5, 41.5, -12.5, 48.5, -7.5, 38, -1.5])
-          .fill({ color: GOLD_RICH })
-          .stroke({ color: INK_DARK, width: 1.5 });
-        g.poly([31, 2.5, 41.5, 12.5, 48.5, 7.5, 38, 1.5])
-          .fill({ color: GOLD_RICH })
-          .stroke({ color: INK_DARK, width: 1.5 });
-        // Faceted glowing crystal orb + outer rune halo
-        g.circle(45, 0, 11.2).stroke({ color: sec, width: 1.6, alpha: 0.82 });
-        g.poly([45, -8.5, 53.5, 0, 45, 8.5, 36.5, 0])
-          .fill({ color: glow, alpha: 0.95 })
-          .stroke({ color: 0xffffff, width: 1.3 });
-        g.circle(45, 0, 3.8).fill({ color: 0xffffff, alpha: 0.98 });
-
-        this.weaponGlowA.visible = true;
-        this.weaponGlowA.tint = glow;
-        this.weaponGlowA.position.set(45, 0);
-        this.weaponGlowA.scale.set(0.64);
-        break;
-      }
-
-      case 'flyingsword': {
-        // Celestial Lotus 6pc: 青莲诛仙剑 — Luminous celadon-gold immortal blade with lotus guard!
-        // Silk tassel & ornate gold hilt
-        g.moveTo(-11, 0).quadraticCurveTo(-18, 4, -22, 1)
-          .stroke({ color: GOLD_BRIGHT, width: 2.0, cap: 'round' });
-        g.roundRect(-11, -2.2, 11, 4.4, 1.6)
-          .fill({ color: 0x0f2926 })
-          .stroke({ color: GOLD_RICH, width: 1.4 });
-        // Blooming golden lotus-petal crossguard
-        g.poly([-1, -8.8, 5, -5.5, 7, 0, 5, 5.5, -1, 8.8, 2.5, 0])
-          .fill({ color: GOLD_RICH })
-          .stroke({ color: INK_DARK, width: 1.5 });
-        g.circle(2.5, 0, 2.0).fill({ color: glow });
-
-        // Luminous tapering celadon-jade immortal blade + golden spine + razor-white edge!
-        g.poly([5, -5.2, 40, -3.8, 53, 0, 40, 3.8, 5, 5.2])
-          .fill({ color: glow, alpha: 0.95 })
-          .stroke({ color: v.isCelestialBlade ? GOLD_BRIGHT : 0xffffff, width: 1.5 });
-        g.poly([7, -2.2, 38, -1.6, 47, 0, 38, 1.6, 7, 2.2])
-          .fill({ color: 0xffffff, alpha: 0.98 });
-
-        this.weaponGlowA.visible = true;
-        this.weaponGlowA.tint = glow;
-        this.weaponGlowA.position.set(28, 0);
-        this.weaponGlowA.scale.set(0.84, 0.28);
-        break;
-      }
-
-      case 'bow': {
-        // Sculpted recurve energy longbow + glowing string + materialized light arrow
-        g.moveTo(-1, -22.5)
-          .quadraticCurveTo(19, 0, -1, 22.5)
-          .stroke({ color: INK_DARK, width: 6.4, cap: 'round' });
-        g.moveTo(0, -22)
-          .quadraticCurveTo(18.5, 0, 0, 22)
-          .stroke({ color: pri, width: 4.2, cap: 'round' });
-        g.moveTo(2, -19.5)
-          .quadraticCurveTo(17.5, 0, 2, 19.5)
-          .stroke({ color: GOLD_BRIGHT, width: 1.6, cap: 'round' });
-        // Energy string
-        g.moveTo(0, -21).lineTo(-7, 0).lineTo(0, 21)
-          .stroke({ color: glow, width: 2.0, alpha: 0.94 });
-        // Glowing nocked light arrow
-        g.moveTo(-7, 0).lineTo(25, 0).stroke({ color: 0xffffff, width: 2.4 });
-        g.poly([30, 0, 20, -5, 22.5, 0, 20, 5])
-          .fill({ color: glow })
-          .stroke({ color: 0xffffff, width: 1.0 });
-
-        this.weaponGlowA.visible = true;
-        this.weaponGlowA.tint = glow;
-        this.weaponGlowA.position.set(17, 0);
-        this.weaponGlowA.scale.set(0.52, 0.6);
-        break;
-      }
-    }
+    applyBakedLayerToSprite(this.weaponBaseSprite, baked.base);
+    const bloomScale = applyBakedLayerToSprite(this.weaponBloomSprite, baked.bloom);
+    this.weaponBloomScaleX = bloomScale.sx;
+    this.weaponBloomScaleY = bloomScale.sy;
+    populateGlintPool(this.weaponGlints, baked.glintPoints);
   }
 
   private rebuildSetAura(): void {
@@ -2582,20 +2169,16 @@ export class PaperDoll {
 
     switch (v.dominantSetId) {
       case 'dragon_sovereign': {
-        // 3pc+: fiery rune corona; 6pc: JAW-DROPPING roaring crimson-gold phantom dragon spirit rising behind hero!
+        // 3pc–5pc: subtle warm ember backdrop behind wings (no foreground red hoop cutting across stained-glass wings!)
+        // 6pc: roaring crimson-gold phantom dragon spirit rising majestically behind hero's shoulders!
         if (cnt >= 3) {
-          g.visible = true;
-          g.circle(0, 0, 28).stroke({ color: theme, width: cnt >= 4 ? 2.4 : 1.6, alpha: 0.52 });
-          if (cnt >= 4) {
-            g.circle(0, 0, 33).stroke({ color: accent, width: 1.4, alpha: 0.44 });
-          }
-        }
-        if (cnt >= 6) {
           this.setBackSpiritPivot.visible = true;
           this.setBackSpiritGlow.visible = true;
           this.setBackSpiritGlow.tint = theme;
-          this.setBackSpiritGlow.position.set(2, -26);
-          this.setBackSpiritGlow.scale.set(1.18, 0.96);
+          this.setBackSpiritGlow.position.set(cnt >= 6 ? 2 : 0, cnt >= 6 ? -26 : 4);
+          this.setBackSpiritGlow.scale.set(cnt >= 6 ? 1.12 : 0.88, cnt >= 6 ? 0.92 : 0.72);
+        }
+        if (cnt >= 6) {
 
           // Sinuous scaly spectral dragon neck & roaring fanged head arching forward over hero's shoulders (Proposal 1 mockup!)
           // Outer soft crimson-orange spirit body
@@ -2684,22 +2267,27 @@ export class PaperDoll {
       }
 
       case 'astral_saber': {
-        // 3pc+: neon orbital ring; 6pc: dual counter-tilted holographic astral star-rings with cardinal ticks!
+        // 3pc+/6pc: Refined hairline constellation stardust halo BEHIND hero & crystal wings (zero wireframe rings crossing the face!)
         if (cnt >= 3) {
-          g.visible = true;
-          g.ellipse(0, 0, 40, 15.5).stroke({ color: theme, width: 2.4, alpha: 0.85 });
+          this.setBackSpiritPivot.visible = true;
+          this.setBackSpiritGlow.visible = true;
+          this.setBackSpiritGlow.tint = theme;
+          this.setBackSpiritGlow.position.set(0, 0);
+          this.setBackSpiritGlow.scale.set(0.96);
+
+          back.circle(0, 0, 42).stroke({ color: theme, width: 0.95, alpha: 0.34 });
           if (cnt >= 6) {
-            g.ellipse(0, 0, 16, 42).stroke({ color: accent, width: 2.2, alpha: 0.82 });
-            g.circle(0, 0, 44).stroke({ color: 0xffffff, width: 1.2, alpha: 0.52 });
-            // Cardinal constellation diamond ticks on astral ring
+            back.circle(0, 0, 47).stroke({ color: accent, width: 0.85, alpha: 0.28 });
+            // Delicate pinpoint constellation diamonds along outer halo
             for (let i = 0; i < 8; i++) {
               const a = (i / 8) * TWO_PI;
-              const cx = Math.cos(a) * 44;
-              const cy = Math.sin(a) * 44;
-              g.circle(cx, cy, i % 2 === 0 ? 2.4 : 1.5).fill({
-                color: i % 2 === 0 ? 0xffffff : theme,
-                alpha: 0.92,
-              });
+              const r = i % 2 === 0 ? 47 : 42;
+              const cx = Math.cos(a) * r;
+              const cy = Math.sin(a) * r;
+              const s = i % 2 === 0 ? 2.6 : 1.7;
+              back
+                .poly([cx, cy - s, cx + s * 0.65, cy, cx, cy + s, cx - s * 0.65, cy])
+                .fill({ color: i % 2 === 0 ? 0xffffff : accent, alpha: 0.85 });
             }
           }
         }
@@ -2707,44 +2295,55 @@ export class PaperDoll {
       }
 
       case 'celestial_lotus': {
-        // 5pc+: grand counter-rotating golden 8-trigram (Bagua) radiant sword wheel behind hero!
+        // 5pc+: Keep clean jade ambient glow behind the W3 9-sword Bagua halo (unobstructed!)
         if (cnt >= 5) {
           this.setBackSpiritPivot.visible = true;
           this.setBackSpiritGlow.visible = true;
           this.setBackSpiritGlow.tint = theme;
           this.setBackSpiritGlow.position.set(0, 0);
-          this.setBackSpiritGlow.scale.set(1.05);
+          this.setBackSpiritGlow.scale.set(v.wingsKind === 'lotus' ? 1.02 : 1.0);
 
-          back.circle(0, 0, 38).stroke({ color: GOLD_BRIGHT, width: 2.4, alpha: 0.88 });
-          back.circle(0, 0, 30).stroke({ color: theme, width: 1.8, alpha: 0.8 });
-          for (let i = 0; i < 8; i++) {
-            const a = (i / 8) * TWO_PI;
-            const ca = Math.cos(a);
-            const sa = Math.sin(a);
-            const px = -sa * 3.0;
-            const py = ca * 3.0;
-            back.moveTo(ca * 47, sa * 47)
-              .lineTo(ca * 33 + px, sa * 33 + py)
-              .lineTo(ca * 26, sa * 26)
-              .lineTo(ca * 33 - px, sa * 33 - py)
-              .closePath()
-              .fill({ color: i % 2 === 0 ? theme : GOLD_BRIGHT, alpha: 0.9 });
-            back.moveTo(ca * 28, sa * 28)
-              .lineTo(ca * 44, sa * 44)
-              .stroke({ color: 0xffffff, width: 1.2, alpha: 0.92 });
+          if (v.wingsKind !== 'lotus') {
+            back.circle(0, 0, 38).stroke({ color: GOLD_BRIGHT, width: 1.8, alpha: 0.7 });
+            back.circle(0, 0, 30).stroke({ color: theme, width: 1.4, alpha: 0.64 });
+            for (let i = 0; i < 8; i++) {
+              const a = (i / 8) * TWO_PI;
+              const ca = Math.cos(a);
+              const sa = Math.sin(a);
+              const px = -sa * 2.6;
+              const py = ca * 2.6;
+              back.moveTo(ca * 46, sa * 46)
+                .lineTo(ca * 33 + px, sa * 33 + py)
+                .lineTo(ca * 26, sa * 26)
+                .lineTo(ca * 33 - px, sa * 33 - py)
+                .closePath()
+                .fill({ color: i % 2 === 0 ? theme : GOLD_BRIGHT, alpha: 0.78 });
+            }
           }
         }
-        // 4pc+: blooming jade-gold lotus petals gracefully orbiting hero!
+        // 4pc+: Delicate pinpoint jade & champagne-gold stardust glints orbiting wide outside the Bagua halo (no flat opaque ovals!)
         if (cnt >= 4) {
           g.visible = true;
-          const petals = cnt >= 6 ? 8 : 5;
-          for (let i = 0; i < petals; i++) {
-            const a = (i / petals) * TWO_PI;
-            const px = Math.cos(a) * 36;
-            const py = Math.sin(a) * 36;
-            g.ellipse(px, py, 6.8, 3.2).fill({
-              color: i % 2 === 0 ? theme : accent,
-              alpha: 0.86,
+          const glints = cnt >= 6 ? 8 : 5;
+          for (let i = 0; i < glints; i++) {
+            const a = (i / glints) * TWO_PI;
+            const r = i % 2 === 0 ? 45 : 41;
+            const px = Math.cos(a) * r;
+            const py = Math.sin(a) * r;
+            const sz = i % 2 === 0 ? 3.2 : 2.2;
+            const iw = sz * 0.26;
+            g.poly([
+              px, py - sz,
+              px + iw, py - iw,
+              px + sz, py,
+              px + iw, py + iw,
+              px, py + sz,
+              px - iw, py + iw,
+              px - sz, py,
+              px - iw, py - iw,
+            ]).fill({
+              color: i % 2 === 0 ? 0xe9fffb : GOLD_PALE,
+              alpha: 0.85,
             });
           }
         }
@@ -2999,9 +2598,45 @@ function drawPhantomDragonSpirit2d(
   ctx.restore();
 }
 
+function drawBakedLayer2d(
+  ctx: CanvasRenderingContext2D,
+  layer: BakedRelicLayer,
+  alpha = 1,
+  additive = false,
+  scaleBoost = 1,
+): void {
+  if (layer.width <= 2 && layer.height <= 2) return;
+  ctx.save();
+  if (additive) {
+    ctx.globalCompositeOperation = 'lighter';
+  }
+  ctx.globalAlpha = clamp(alpha, 0, 1);
+  const dw = layer.worldWidth * scaleBoost;
+  const dh = layer.worldHeight * scaleBoost;
+  ctx.drawImage(layer.canvas, -layer.anchorX * dw, -layer.anchorY * dh, dw, dh);
+  ctx.restore();
+}
+
+function drawRelicGlints2d(
+  ctx: CanvasRenderingContext2D,
+  glints: readonly { x: number; y: number; color: number; scale: number }[],
+  elapsedSec: number,
+  seedOffset = 0,
+): void {
+  for (let i = 0; i < glints.length; i++) {
+    const pt = glints[i];
+    const phase = seedOffset + i * 1.73;
+    const wave = 0.5 + 0.5 * Math.sin(elapsedSec * (3.0 + (i % 3) * 0.72) + phase);
+    const sparkle = wave * wave;
+    const alpha = clamp(0.24 + 0.64 * sparkle, 0, 0.9);
+    const radius = clamp(pt.scale, 0.45, 1.35) * (2.6 + 2.4 * sparkle);
+    drawStarSparkle2d(ctx, pt.x, pt.y, radius, hexToCss(pt.color), alpha);
+  }
+}
+
 /**
  * Renders a crisp, animated live Q-style Paper Doll hero portrait onto a 2D HTMLCanvasElement
- * using the exact same 8-layer gear resolution as the live PixiJS dungeon hero — zero extra WebGL contexts!
+ * using the exact same W3 baked relic textures and 8-layer gear resolution as the live PixiJS hero!
  */
 export function renderPaperDollPortrait(
   canvas: HTMLCanvasElement,
@@ -3012,9 +2647,24 @@ export function renderPaperDollPortrait(
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
+  // Ensure crisp high-DPI supersampled backing resolution (2x min) for fine W3 filigree detail
+  if (canvas.clientWidth > 0 && canvas.clientHeight > 0) {
+    const dpr =
+      typeof window !== 'undefined' ? Math.max(2, Math.min(2.5, window.devicePixelRatio || 1)) : 2;
+    const targetW = Math.max(2, Math.round(canvas.clientWidth * dpr));
+    const targetH = Math.max(2, Math.round(canvas.clientHeight * dpr));
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+  }
+
   const w = canvas.width;
   const h = canvas.height;
   if (w <= 0 || h <= 0) return;
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   const v = resolveDollVisuals(loadout, activeSets);
 
@@ -3026,34 +2676,34 @@ export function renderPaperDollPortrait(
   const br = (backdropTint >> 16) & 0xff;
   const bgCol = (backdropTint >> 8) & 0xff;
   const bb = backdropTint & 0xff;
-  bg.addColorStop(0, `rgba(${br},${bgCol},${bb},0.28)`);
-  bg.addColorStop(0.55, 'rgba(20, 14, 18, 0.36)');
+  bg.addColorStop(0, `rgba(${br},${bgCol},${bb},0.22)`);
+  bg.addColorStop(0.55, 'rgba(20, 14, 18, 0.34)');
   bg.addColorStop(1, 'rgba(7, 8, 14, 0.0)');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
-  // Frame hero cleanly with headroom for towering 6pc phantom dragon spirit & massive wings
-  const scale = Math.min(w / 138, h / 130);
-  const breath = Math.sin(elapsedSec * 3.4) * 1.4;
-  const flap = Math.sin(elapsedSec * 5.4) * 0.14;
+  // Generous museum-frame margin so all 3 flagship 6pc sets (Dragon/Astral/Lotus) fit inside the arch with zero clipping
+  const scale = Math.min(w / 162, h / 156);
+  const breath = Math.sin(elapsedSec * 3.4) * 1.25;
+  const flap = Math.sin(elapsedSec * 5.2) * 0.11;
 
   ctx.save();
-  ctx.translate(w * 0.5, h * 0.8);
+  ctx.translate(w * 0.49, h * 0.79);
   ctx.scale(scale, scale);
 
   // --- LAYER 0: Ground Shadow + Forged Ring Rune Seal ---
   if (v.ringAuraColor !== null) {
-    drawRadialGlow2d(ctx, 0, 2, 36, 15, v.ringAuraColor, 0.58);
+    drawRadialGlow2d(ctx, 0, 2, 34, 14, v.ringAuraColor, 0.46);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     ctx.strokeStyle = hexToCss(v.ringAuraColor);
-    ctx.lineWidth = 2;
-    ctx.globalAlpha = 0.72 + Math.sin(elapsedSec * 4) * 0.2;
+    ctx.lineWidth = 1.8;
+    ctx.globalAlpha = 0.64 + Math.sin(elapsedSec * 4) * 0.18;
     ctx.beginPath();
     ctx.ellipse(0, 2, 29, 11, 0, 0, TWO_PI);
     ctx.stroke();
     ctx.strokeStyle = '#fef08a';
-    ctx.lineWidth = 1.1;
+    ctx.lineWidth = 1.0;
     ctx.beginPath();
     ctx.ellipse(0, 2, 22, 8.2, 0, 0, TWO_PI);
     ctx.stroke();
@@ -3064,425 +2714,186 @@ export function renderPaperDollPortrait(
   ctx.ellipse(0, 2, 23, 8.5, 0, 0, TWO_PI);
   ctx.fill();
 
-  // --- LAYER 1A: 6pc Back Spirit Silhouette (Behind wings & hero!) ---
+  // --- LAYER 1A: 6pc Back Spirit / Background Constellation Halo (Behind wings & hero!) ---
   if (v.dominantSetId === 'dragon_sovereign' && v.dominantSetCount >= 6) {
     ctx.save();
-    const spiritBreath = Math.sin(elapsedSec * 2.8) * 2.8;
+    const spiritBreath = Math.sin(elapsedSec * 2.8) * 2.6;
     ctx.translate(0, -40 + breath * 0.75 + spiritBreath);
     drawPhantomDragonSpirit2d(ctx, v.setThemeColor, v.setAccentColor, elapsedSec);
     ctx.restore();
-  } else if (v.dominantSetId === 'celestial_lotus' && v.dominantSetCount >= 5) {
+  } else if (v.dominantSetId === 'astral_saber' && v.dominantSetCount >= 3) {
+    drawRadialGlow2d(ctx, 0, -33 + breath, 44, 44, v.setThemeColor, 0.18);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    ctx.translate(0, -36 + breath);
-    ctx.rotate(-elapsedSec * 0.85);
-    ctx.globalAlpha = 0.78 + 0.16 * Math.sin(elapsedSec * 4);
-    ctx.strokeStyle = '#fef08a';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.arc(0, 0, 38, 0, TWO_PI);
-    ctx.stroke();
-    ctx.strokeStyle = hexToCss(v.setThemeColor);
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(0, 0, 30, 0, TWO_PI);
-    ctx.stroke();
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * TWO_PI;
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      const px = -sa * 3;
-      const py = ca * 3;
-      poly2d(ctx, [ca * 47, sa * 47, ca * 33 + px, sa * 33 + py, ca * 26, sa * 26, ca * 33 - px, sa * 33 - py]);
-      ctx.fillStyle = i % 2 === 0 ? hexToCss(v.setThemeColor) : '#fef08a';
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  // --- LAYER 1B: Wings / Cape ---
-  if (v.wings && v.wingsKind !== 'none') {
-    const pri = hexToCss(v.wings.visual.primaryColor);
-    const sec = hexToCss(v.wings.visual.secondaryColor);
-    const glow = v.wings.visual.glowColor;
-    const glowCss = hexToCss(glow);
-    const glowStr = Math.max(v.wings.visual.glowIntensity, RARITY_CONFIG[v.wings.rarity].paperDollGlow);
-
-    if (glowStr >= 0.35) {
-      drawRadialGlow2d(ctx, 0, -32 + breath, 48, 38, glow, 0.42);
-    }
-
-    ctx.save();
     ctx.translate(0, -33 + breath);
-    if (v.wingsKind === 'lotus') {
-      ctx.rotate(elapsedSec * 1.2);
-      ctx.strokeStyle = glowCss;
-      ctx.lineWidth = 3.5;
-      ctx.globalAlpha = 0.6;
+    ctx.rotate(elapsedSec * 0.42);
+    ctx.globalAlpha = 0.34 + 0.12 * Math.sin(elapsedSec * 3.6);
+    ctx.strokeStyle = hexToCss(v.setThemeColor);
+    ctx.lineWidth = 0.95;
+    ctx.beginPath();
+    ctx.arc(0, 0, 42, 0, TWO_PI);
+    ctx.stroke();
+    if (v.dominantSetCount >= 6) {
+      ctx.strokeStyle = hexToCss(v.setAccentColor);
+      ctx.lineWidth = 0.85;
       ctx.beginPath();
-      ctx.arc(0, 0, 29, 0, TWO_PI);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(0, 0, 27, 0, TWO_PI);
-      ctx.stroke();
-      ctx.strokeStyle = '#fef08a';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(0, 0, 21, 0, TWO_PI);
+      ctx.arc(0, 0, 47, 0, TWO_PI);
       ctx.stroke();
       for (let i = 0; i < 8; i++) {
-        ctx.save();
-        ctx.rotate((i / 8) * TWO_PI);
-        ctx.strokeStyle = '#f59e0b';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(22.5, -4);
-        ctx.lineTo(22.5, 4);
-        ctx.stroke();
-        poly2d(ctx, [39, 0, 26.5, -2.8, 22.5, 0, 26.5, 2.8]);
-        ctx.fillStyle = i % 2 === 0 ? glowCss : '#fef08a';
-        ctx.fill();
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        ctx.moveTo(23.5, 0);
-        ctx.lineTo(36.5, 0);
-        ctx.stroke();
-        ctx.restore();
-      }
-    } else if (v.wingsKind === 'cloth' || v.wingsKind === 'royal_gold' || v.wingsKind === 'thunder') {
-      ctx.rotate(Math.sin(elapsedSec * 4) * 0.05);
-      if (v.wingsKind === 'royal_gold') {
-        poly2d(ctx, [-15, -4, 15, -4, 24, 29, 12, 33, 0, 35, -12, 33, -24, 29]);
-        ctx.fillStyle = hexToCss(darkenHex(v.wings.visual.primaryColor, 0.85));
-        ctx.fill();
-        ctx.strokeStyle = '#1b0d09';
-        ctx.lineWidth = 2.2;
-        ctx.stroke();
-        poly2d(ctx, [-11, 0, 11, 0, 17, 27, 0, 31, -17, 27]);
-        ctx.fillStyle = '#991b1b';
-        ctx.fill();
-        ctx.strokeStyle = '#f59e0b';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.fillStyle = '#34d399';
-        ctx.strokeStyle = '#fef08a';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.arc(0, 24.5, 4.2, 0, TWO_PI);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#10b981';
-        ctx.beginPath();
-        ctx.arc(-11, 21.5, 3.4, 0, TWO_PI);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#f43f5e';
-        ctx.beginPath();
-        ctx.arc(11, 21.5, 3.4, 0, TWO_PI);
-        ctx.fill();
-        ctx.stroke();
-      } else if (v.wingsKind === 'thunder') {
-        poly2d(ctx, [-14, -4, 14, -4, 25, 22, 13, 30, 5, 22, 0, 32, -5, 22, -14, 30, -24, 22]);
-        ctx.fillStyle = pri;
-        ctx.fill();
-        ctx.strokeStyle = '#0b0811';
-        ctx.lineWidth = 2.2;
-        ctx.stroke();
-        ctx.strokeStyle = '#facc15';
-        ctx.lineWidth = 2.3;
-        ctx.beginPath();
-        ctx.moveTo(-8, 1);
-        ctx.lineTo(-15, 11);
-        ctx.lineTo(-8, 13);
-        ctx.lineTo(-14, 24);
-        ctx.moveTo(8, 1);
-        ctx.lineTo(15, 11);
-        ctx.lineTo(8, 13);
-        ctx.lineTo(14, 24);
-        ctx.stroke();
-      } else {
-        poly2d(ctx, [-12.5, -2, 12.5, -2, 17, 27, 6, 23, -3.5, 28, -16, 24]);
-        ctx.fillStyle = pri;
-        ctx.fill();
-        ctx.strokeStyle = '#0b0811';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      }
-    } else {
-      // Twin animated wings (dragon / cyber / abyss / angel)
-      const wingExpand = v.dominantSetId === 'dragon_sovereign' && v.dominantSetCount >= 4 ? 1.1 : 1.0;
-      for (const dir of [-1, 1] as const) {
-        ctx.save();
-        ctx.translate(dir * 6, 0);
-        ctx.scale(wingExpand, wingExpand);
-        ctx.rotate(dir === -1 ? -0.08 + flap : 0.08 - flap);
-        if (v.wingsKind === 'dragon') {
-          // Multi-ribbed fiery dragon wing matching live PixiJS & mockup!
-          ctx.beginPath();
-          ctx.moveTo(0, 1);
-          ctx.lineTo(dir * 19, -22);
-          ctx.lineTo(dir * 45, -26);
-          ctx.quadraticCurveTo(dir * 38, -11, dir * 43, -2);
-          ctx.quadraticCurveTo(dir * 34, 3, dir * 36, 13);
-          ctx.quadraticCurveTo(dir * 25, 11, dir * 23, 21);
-          ctx.quadraticCurveTo(dir * 12, 12, dir * 8, 17);
-          ctx.quadraticCurveTo(dir * 4, 10, 0, 10);
-          ctx.closePath();
-          ctx.fillStyle = '#991b1b';
-          ctx.fill();
-          ctx.strokeStyle = '#1b0d09';
-          ctx.lineWidth = 2.4;
-          ctx.stroke();
-
-          // Glowing orange-gold fiery inner membrane
-          ctx.beginPath();
-          ctx.moveTo(dir * 3, 2);
-          ctx.lineTo(dir * 18, -17);
-          ctx.lineTo(dir * 41, -21);
-          ctx.quadraticCurveTo(dir * 34, -10, dir * 37, -3);
-          ctx.lineTo(dir * 28, 8);
-          ctx.lineTo(dir * 19, 14);
-          ctx.lineTo(dir * 8, 10);
-          ctx.closePath();
-          ctx.fillStyle = 'rgba(255, 107, 26, 0.86)';
-          ctx.fill();
-
-          poly2d(ctx, [dir * 6, 1, dir * 18, -14, dir * 34, -16, dir * 28, -4, dir * 16, 4]);
-          ctx.fillStyle = 'rgba(251, 191, 36, 0.78)';
-          ctx.fill();
-
-          // Finger ribs
-          ctx.strokeStyle = '#f59e0b';
-          ctx.lineWidth = 1.6;
-          ctx.beginPath();
-          ctx.moveTo(dir * 19, -22);
-          ctx.lineTo(dir * 43, -2);
-          ctx.moveTo(dir * 19, -22);
-          ctx.lineTo(dir * 36, 13);
-          ctx.moveTo(dir * 16, -17);
-          ctx.lineTo(dir * 23, 21);
-          ctx.stroke();
-
-          // Leading wing arm bone + elbow talon
-          ctx.strokeStyle = '#1b0d09';
-          ctx.lineWidth = 4.6;
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.moveTo(0, 1);
-          ctx.lineTo(dir * 19, -22);
-          ctx.lineTo(dir * 45, -26);
-          ctx.stroke();
-          ctx.strokeStyle = '#f59e0b';
-          ctx.lineWidth = 2.4;
-          ctx.stroke();
-          ctx.strokeStyle = '#fef08a';
-          ctx.lineWidth = 1.1;
-          ctx.stroke();
-
-          poly2d(ctx, [dir * 17, -21, dir * 21, -31, dir * 24, -22]);
-          ctx.fillStyle = '#f5deb3';
-          ctx.fill();
-          ctx.strokeStyle = '#1b0d09';
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
-        } else if (v.wingsKind === 'cyber') {
-          poly2d(ctx, [0, -3, dir * 11, -13, dir * 16, -6, dir * 11, 5, dir * 2, 7]);
-          ctx.fillStyle = '#0f172a';
-          ctx.fill();
-          ctx.strokeStyle = glowCss;
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
-          const blades = [
-            [9, -14, 48, -26, 39, -13, glowCss],
-            [12, -6, 45, -11, 36, -1, sec],
-            [11, 2, 39, 4, 30, 12, glowCss],
-            [8, 8, 29, 14, 20, 21, sec],
-          ] as const;
-          for (const [x0, y0, x1, y1, x2, y2, col] of blades) {
-            poly2d(ctx, [dir * x0, y0, dir * x1, y1, dir * x2, y2]);
-            ctx.fillStyle = col;
-            ctx.globalAlpha = 0.8;
-            ctx.fill();
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = 1.2;
-            ctx.stroke();
-          }
-          ctx.globalAlpha = 1;
-        } else {
-          poly2d(ctx, [0, -1, dir * 17, -20, dir * 40, -18, dir * 35, -5, dir * 37, 5, dir * 26, 12, dir * 14, 19, 0, 10]);
-          ctx.fillStyle = v.wingsKind === 'abyss' ? '#160b24' : pri;
-          ctx.fill();
-          ctx.strokeStyle = v.wingsKind === 'abyss' ? glowCss : '#0b0811';
-          ctx.lineWidth = 2.0;
-          ctx.stroke();
-        }
-        ctx.restore();
+        const a = (i / 8) * TWO_PI;
+        const r = i % 2 === 0 ? 47 : 42;
+        const cx = Math.cos(a) * r;
+        const cy = Math.sin(a) * r;
+        drawStarSparkle2d(
+          ctx,
+          cx,
+          cy,
+          i % 2 === 0 ? 3.2 : 2.1,
+          i % 2 === 0 ? '#ffffff' : hexToCss(v.setAccentColor),
+          0.78,
+        );
       }
     }
     ctx.restore();
+  } else if (v.dominantSetId === 'celestial_lotus' && v.dominantSetCount >= 5) {
+    drawRadialGlow2d(ctx, 0, -35 + breath, 48, 48, v.setThemeColor, 0.22);
+    if (v.wingsKind !== 'lotus') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.translate(0, -36 + breath);
+      ctx.rotate(-elapsedSec * 0.65);
+      ctx.globalAlpha = 0.66 + 0.14 * Math.sin(elapsedSec * 4);
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, 38, 0, TWO_PI);
+      ctx.stroke();
+      ctx.strokeStyle = hexToCss(v.setThemeColor);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 30, 0, TWO_PI);
+      ctx.stroke();
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TWO_PI;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const px = -sa * 2.6;
+        const py = ca * 2.6;
+        poly2d(ctx, [ca * 46, sa * 46, ca * 33 + px, sa * 33 + py, ca * 26, sa * 26, ca * 33 - px, sa * 33 - py]);
+        ctx.fillStyle = i % 2 === 0 ? hexToCss(v.setThemeColor) : '#fef08a';
+        ctx.fill();
+      }
+      ctx.restore();
+    }
   }
 
-  // --- LAYER 2: Offhand ---
+  // --- LAYER 1B: W3 Baked Jeweled Wings / Stained-Glass Dragon Wings / Nine-Sword Lotus Bagua Halo ---
+  if (v.wings && v.wingsKind !== 'none') {
+    const glow = v.wings.visual.glowColor;
+    const glowStr = Math.max(v.wings.visual.glowIntensity, RARITY_CONFIG[v.wings.rarity].paperDollGlow);
+    const bakedWing = getBakedWingRelic({
+      kind: v.wingsKind as WingBakeKind,
+      primaryColor: v.wings.visual.primaryColor,
+      secondaryColor: v.wings.visual.secondaryColor,
+      glowColor: glow,
+      glowIntensity: glowStr,
+      rarityRank: RARITY_RANK[v.wings.rarity],
+    });
+
+    if (glowStr >= 0.35) {
+      drawRadialGlow2d(ctx, 0, -32 + breath, 44, 34, glow, 0.18);
+    }
+
+    const wingBloomBreath = 0.86 + 0.14 * Math.sin(elapsedSec * 4.2);
+    const wingBloomScale = 1 + 0.018 * Math.sin(elapsedSec * 3.6);
+    const wingBloomAlpha = clamp((0.24 + Math.min(1, glowStr) * 0.14) * wingBloomBreath, 0.2, 0.4);
+
+    if (bakedWing.isHalo && bakedWing.haloBase && bakedWing.haloBloom) {
+      ctx.save();
+      ctx.translate(0, -35 + breath);
+      ctx.rotate(elapsedSec * 0.58);
+      const haloScale = 1 + Math.sin(elapsedSec * 3.1) * 0.022;
+      ctx.scale(haloScale, haloScale);
+      drawBakedLayer2d(ctx, bakedWing.haloBase, 1, false, 1);
+      drawBakedLayer2d(ctx, bakedWing.haloBloom, wingBloomAlpha, true, wingBloomScale);
+      drawRelicGlints2d(
+        ctx,
+        bakedWing.glintPoints.filter((pt) => pt.side === 'halo'),
+        elapsedSec,
+        2.1,
+      );
+      ctx.restore();
+    } else {
+      const isCape = v.wingsKind === 'cloth' || v.wingsKind === 'royal_gold';
+      const wingExpand =
+        !isCape && v.dominantSetId === 'dragon_sovereign' && v.dominantSetCount >= 4 ? 1.04 : 1.0;
+      const capeSway = Math.sin(elapsedSec * 4.2) * 0.032;
+
+      // Left half
+      ctx.save();
+      ctx.translate(-6, -32 + breath);
+      ctx.scale(wingExpand, wingExpand);
+      ctx.rotate(isCape ? capeSway : -0.07 + flap);
+      drawBakedLayer2d(ctx, bakedWing.leftBase, 1, false, 1);
+      drawBakedLayer2d(ctx, bakedWing.leftBloom, wingBloomAlpha, true, wingBloomScale);
+      drawRelicGlints2d(
+        ctx,
+        bakedWing.glintPoints.filter((pt) => pt.side === 'left'),
+        elapsedSec,
+        0.4,
+      );
+      ctx.restore();
+
+      // Right half
+      ctx.save();
+      ctx.translate(6, -32 + breath);
+      ctx.scale(wingExpand, wingExpand);
+      ctx.rotate(isCape ? -capeSway : 0.07 - flap);
+      drawBakedLayer2d(ctx, bakedWing.rightBase, 1, false, 1);
+      drawBakedLayer2d(ctx, bakedWing.rightBloom, wingBloomAlpha, true, wingBloomScale);
+      drawRelicGlints2d(
+        ctx,
+        bakedWing.glintPoints.filter((pt) => pt.side === 'right'),
+        elapsedSec,
+        1.3,
+      );
+      ctx.restore();
+    }
+  }
+
+  // --- LAYER 2: W3 Baked Jeweled Offhand ---
   if (v.offhand && v.offhandKind !== 'none') {
-    const pri = hexToCss(v.offhand.visual.primaryColor);
-    const sec = hexToCss(v.offhand.visual.secondaryColor);
     const glow = v.offhand.visual.glowColor;
-    const glowCss = hexToCss(glow);
+    const glowStr = Math.max(v.offhand.visual.glowIntensity, RARITY_CONFIG[v.offhand.rarity].paperDollGlow);
     const floating =
       v.offhandKind === 'spellbook' || v.offhandKind === 'sword_case' || Boolean(v.offhand.visual.floatingOffhand);
     const ox = floating ? -25 : -18;
-    const oy = floating ? -33 + Math.sin(elapsedSec * 4.2) * 3.8 : -23 + breath;
+    const oy = floating ? -33 + Math.sin(elapsedSec * 4.2) * 3.6 : -23 + breath;
+    const bakedOffhand = getBakedOffhandRelic({
+      kind: v.offhandKind as OffhandBakeKind,
+      primaryColor: v.offhand.visual.primaryColor,
+      secondaryColor: v.offhand.visual.secondaryColor,
+      glowColor: glow,
+      glowIntensity: glowStr,
+      rarityRank: RARITY_RANK[v.offhand.rarity],
+    });
 
     if (RARITY_RANK[v.offhand.rarity] >= RARITY_RANK.blue) {
-      drawRadialGlow2d(ctx, ox, oy, 22, 22, glow, 0.44);
+      drawRadialGlow2d(ctx, ox, oy, 18, 18, glow, 0.18);
     }
+
+    const offBreath = 0.86 + 0.14 * Math.sin(elapsedSec * 4.1 + 0.8);
+    const offScale = 1 + 0.018 * Math.sin(elapsedSec * 3.5 + 0.8);
+    const offAlpha = clamp((0.26 + Math.min(1, glowStr) * 0.14) * offBreath, 0.22, 0.42);
 
     ctx.save();
     ctx.translate(ox, oy);
-    if (v.offhandKind === 'holo_shield') {
-      const outer: number[] = [];
-      const mid: number[] = [];
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * TWO_PI - Math.PI * 0.5;
-        outer.push(Math.cos(a) * 15, Math.sin(a) * 17.5);
-        mid.push(Math.cos(a) * 10, Math.sin(a) * 11.8);
-      }
-      poly2d(ctx, outer);
-      ctx.fillStyle = glowCss;
-      ctx.globalAlpha = 0.34;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      poly2d(ctx, mid);
-      ctx.strokeStyle = sec;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, 0, 2.8, 0, TWO_PI);
-      ctx.fill();
-    } else if (v.offhandKind === 'dragon_tower') {
-      poly2d(ctx, [-12, -15, -6, -21, 0, -18, 6, -21, 12, -15, 13.5, 4, 7, 14, 0, 21, -7, 14, -13.5, 4]);
-      ctx.fillStyle = hexToCss(darkenHex(v.offhand.visual.primaryColor, 0.72));
-      ctx.fill();
-      ctx.strokeStyle = '#f5deb3';
-      ctx.lineWidth = 2.4;
-      ctx.stroke();
-      for (const dir of [-1, 1] as const) {
-        poly2d(ctx, [dir * 12, -13, dir * 15, -19, dir * 7, -18, dir * 8, -9]);
-        ctx.fillStyle = '#f59e0b';
-        ctx.fill();
-        ctx.strokeStyle = '#1b0d09';
-        ctx.lineWidth = 1.3;
-        ctx.stroke();
-      }
-      ctx.strokeStyle = '#ff6b1a';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(-7, -10);
-      ctx.lineTo(-3, -3);
-      ctx.lineTo(-8, 4);
-      ctx.moveTo(7, -10);
-      ctx.lineTo(3, -3);
-      ctx.lineTo(8, 4);
-      ctx.stroke();
-      poly2d(ctx, [0, -11, 6.5, -2, 4, 8, 0, 12, -4, 8, -6.5, -2]);
-      ctx.fillStyle = glowCss;
-      ctx.fill();
-      ctx.strokeStyle = '#fef08a';
-      ctx.lineWidth = 1.3;
-      ctx.stroke();
-      poly2d(ctx, [0, -6.5, 3, -1, 0, 6.5, -3, -1]);
-      ctx.fillStyle = '#fff8dc';
-      ctx.fill();
-    } else if (v.offhandKind === 'spellbook') {
-      poly2d(ctx, [-14, -7.5, -1, -5.5, -1, 10, -13, 8]);
-      ctx.fillStyle = '#fef3c7';
-      ctx.fill();
-      ctx.strokeStyle = pri;
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-      poly2d(ctx, [14, -7.5, 1, -5.5, 1, 10, 13, 8]);
-      ctx.fill();
-      ctx.stroke();
-      poly2d(ctx, [0, -18, 4.2, -12, 0, -6.5, -4.2, -12]);
-      ctx.fillStyle = glowCss;
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, -12, 1.6, 0, TWO_PI);
-      ctx.fill();
-    } else if (v.offhandKind === 'sword_case') {
-      poly2d(ctx, [-7, -12, -12, -25, 0, -28, 12, -25, 7, -12]);
-      ctx.fillStyle = glowCss;
-      ctx.globalAlpha = 0.34;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      poly2d(ctx, [-7, -12, 7, -12, 8.5, 11, 0, 17, -8.5, 11]);
-      ctx.fillStyle = pri;
-      ctx.fill();
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.fillStyle = '#fef08a';
-      ctx.beginPath();
-      ctx.arc(0, 1, 3.2, 0, TWO_PI);
-      ctx.fill();
-      for (const [hx, dx, len] of [
-        [-5, -2.8, 9],
-        [-2.5, -1.2, 11],
-        [0, 0, 13],
-        [2.5, 1.2, 11],
-        [5, 2.8, 9],
-      ] as const) {
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.moveTo(hx, -12);
-        ctx.lineTo(hx + dx, -12 - len);
-        ctx.stroke();
-        ctx.strokeStyle = '#fef08a';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(hx + dx * 0.55 - 2, -12 - len * 0.55);
-        ctx.lineTo(hx + dx * 0.55 + 2, -12 - len * 0.55);
-        ctx.stroke();
-      }
-    } else if (v.offhandKind === 'dagger') {
-      poly2d(ctx, [0, -17, 4.4, -2, 0, 5, -4.4, -2]);
-      ctx.fillStyle = pri;
-      ctx.fill();
-      ctx.strokeStyle = '#0b0811';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      ctx.fillStyle = '#f59e0b';
-      ctx.beginPath();
-      ctx.roundRect(-6, 3, 12, 3.2, 1.2);
-      ctx.fill();
-    } else {
-      ctx.fillStyle = pri;
-      ctx.strokeStyle = '#0b0811';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(0, 0, 12, 0, TWO_PI);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = sec;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.arc(0, 0, 9.2, 0, TWO_PI);
-      ctx.stroke();
-      ctx.fillStyle = glowCss;
-      ctx.beginPath();
-      ctx.arc(0, 0, 4, 0, TWO_PI);
-      ctx.fill();
+    if (floating) {
+      ctx.rotate(Math.sin(elapsedSec * 2.8) * 0.09);
     }
+    drawBakedLayer2d(ctx, bakedOffhand.base, 1, false, 1);
+    drawBakedLayer2d(ctx, bakedOffhand.bloom, offAlpha, true, offScale);
+    drawRelicGlints2d(ctx, bakedOffhand.glintPoints, elapsedSec, 3.2);
     ctx.restore();
   }
 
@@ -3592,22 +3003,29 @@ export function renderPaperDollPortrait(
     ctx.stroke();
 
     if (v.armorKind === 'dragon') {
-      // Sculpted obsidian-crimson scale breastplate + gold filigree + spiked dragon pauldrons
+      // W3 Jeweled Filigree Chibi Knight breastplate + antique-gold filigree + faceted ruby chest & shoulder gems
       poly2d(ctx, [-11, -10, 11, -10, 8.8, 4.5, 0, 6.2, -8.8, 4.5]);
-      ctx.fillStyle = '#260c0c';
+      ctx.fillStyle = '#220a0c';
       ctx.fill();
-      ctx.strokeStyle = '#f59e0b';
+      ctx.strokeStyle = '#d9a74a';
       ctx.lineWidth = 1.9;
       ctx.stroke();
 
-      ctx.strokeStyle = '#b91c1c';
+      ctx.strokeStyle = '#fff5d6';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-9.5, -8.8);
+      ctx.quadraticCurveTo(0, -6.2, 9.5, -8.8);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#991b1b';
       ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.moveTo(-8.5, -6);
       ctx.lineTo(0, -1.5);
       ctx.lineTo(8.5, -6);
       ctx.stroke();
-      ctx.strokeStyle = '#f59e0b';
+      ctx.strokeStyle = '#d9a74a';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(-7.5, -1.5);
@@ -3617,34 +3035,40 @@ export function renderPaperDollPortrait(
 
       for (const dir of [-1, 1] as const) {
         poly2d(ctx, [dir * 14, -12, dir * 24, -20.5, dir * 20, -10]);
-        ctx.fillStyle = '#f59e0b';
+        ctx.fillStyle = '#d9a74a';
         ctx.fill();
         ctx.strokeStyle = '#1b0d09';
         ctx.lineWidth = 1.5;
         ctx.stroke();
 
         poly2d(ctx, [dir * 9.5, -11.5, dir * 23, -15.5, dir * 22.5, -3.5, dir * 13, 0, dir * 9.5, -2.5]);
-        ctx.fillStyle = '#7f1d1d';
+        ctx.fillStyle = '#5c1116';
         ctx.fill();
-        ctx.strokeStyle = '#f59e0b';
+        ctx.strokeStyle = '#d9a74a';
         ctx.lineWidth = 1.8;
         ctx.stroke();
+
+        ctx.strokeStyle = '#fff5d6';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(dir * 11.8, -10.5);
+        ctx.lineTo(dir * 20.2, -13.2);
+        ctx.stroke();
+        drawFacetedGem2d(ctx, dir * 15.8, -7.8, 2.2, 2.6, '#9f1239', '#e11d48', '#fb7185', '#fef08a');
       }
-      poly2d(ctx, [0, -8.8, 5.2, -2.5, 0, 3.8, -5.2, -2.5]);
-      ctx.fillStyle = '#ff6b1a';
-      ctx.fill();
-      ctx.strokeStyle = '#fef08a';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      poly2d(ctx, [0, -5.4, 2.6, -2.5, 0, 0.8, -2.6, -2.5]);
-      ctx.fillStyle = '#fff8dc';
-      ctx.fill();
+      drawFacetedGem2d(ctx, 0, -2.6, 4.6, 5.4, '#9f1239', '#ef4444', '#fb7185', '#fef08a');
     } else if (v.armorKind === 'cyber') {
       poly2d(ctx, [-11.5, -10.5, 11.5, -10.5, 9.2, 4.5, -9.2, 4.5]);
       ctx.fillStyle = '#0b1222';
       ctx.fill();
       ctx.strokeStyle = glowCss;
       ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 245, 214, 0.72)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(-9.5, -9.2);
+      ctx.lineTo(9.5, -9.2);
       ctx.stroke();
       for (const dir of [-1, 1] as const) {
         poly2d(ctx, [dir * 10, -11.5, dir * 23, -15, dir * 19.5, -3, dir * 10, -3.5]);
@@ -3653,46 +3077,39 @@ export function renderPaperDollPortrait(
         ctx.strokeStyle = glowCss;
         ctx.lineWidth = 1.8;
         ctx.stroke();
+        drawFacetedGem2d(ctx, dir * 15.6, -8.5, 2.0, 2.4, '#1d4ed8', '#38bdf8', '#e0f2fe', '#d9a74a');
       }
-      ctx.fillStyle = glowCss;
-      ctx.beginPath();
-      ctx.arc(0, -3, 4.6, 0, TWO_PI);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, -3, 2.2, 0, TWO_PI);
-      ctx.fill();
+      drawFacetedGem2d(ctx, 0, -3, 4.6, 4.6, '#1d4ed8', glowCss, '#ffffff', '#fff5d6');
     } else if (v.armorKind === 'lotus') {
       poly2d(ctx, [-12.5, -10.5, 12.5, -10.5, 16, 13, 0, 15.5, -16, 13]);
       ctx.fillStyle = pri;
       ctx.fill();
-      ctx.strokeStyle = '#fef08a';
+      ctx.strokeStyle = '#d9a74a';
       ctx.lineWidth = 1.8;
       ctx.stroke();
       for (const dir of [-1, 1] as const) {
         poly2d(ctx, [dir * 10.5, -10.5, dir * 21.5, -16.5, dir * 18.5, -4.5, dir * 10, -3.5]);
-        ctx.fillStyle = '#f59e0b';
+        ctx.fillStyle = '#d9a74a';
         ctx.fill();
         ctx.strokeStyle = '#0b0811';
         ctx.lineWidth = 1.5;
         ctx.stroke();
+        drawFacetedGem2d(ctx, dir * 15.2, -8.8, 1.9, 2.2, '#0f766e', glowCss, '#99f6e4', '#fff5d6');
       }
-      ctx.fillStyle = '#fef08a';
-      ctx.beginPath();
-      ctx.arc(0, -2.5, 4.4, 0, TWO_PI);
-      ctx.fill();
-      ctx.fillStyle = glowCss;
-      ctx.beginPath();
-      ctx.arc(0, -2.5, 3.2, -Math.PI * 0.5, Math.PI * 0.5);
-      ctx.fill();
+      drawFacetedGem2d(ctx, 0, -2.5, 4.4, 4.8, '#0f766e', glowCss, '#99f6e4', '#fef08a');
     } else if (v.armorKind === 'thunder' || v.armorKind === 'abyss') {
       for (const dir of [-1, 1] as const) {
         poly2d(ctx, [dir * 10, -11, dir * 22.5, -16.5, dir * 19, -3, dir * 10, -3]);
-        ctx.fillStyle = v.armorKind === 'thunder' ? '#f59e0b' : pri;
+        ctx.fillStyle = v.armorKind === 'thunder' ? '#d9a74a' : pri;
         ctx.fill();
         ctx.strokeStyle = v.armorKind === 'thunder' ? '#0b0811' : glowCss;
         ctx.lineWidth = 1.8;
         ctx.stroke();
+        if (v.armorKind === 'thunder') {
+          drawFacetedGem2d(ctx, dir * 5.6, -5.5, 2.0, 2.2, '#1d4ed8', '#60a5fa', '#7dd3fc', '#fef08a');
+        } else {
+          drawFacetedGem2d(ctx, dir * 15.2, -8.4, 1.9, 2.3, '#6b21a8', sec, '#fda4af', '#d9a74a');
+        }
       }
       if (v.armorKind === 'thunder') {
         ctx.strokeStyle = '#fef08a';
@@ -3704,9 +3121,7 @@ export function renderPaperDollPortrait(
         ctx.lineTo(3, 4);
         ctx.stroke();
       } else {
-        poly2d(ctx, [0, -7.8, 4.4, -2.2, 0, 3.6, -4.4, -2.2]);
-        ctx.fillStyle = sec;
-        ctx.fill();
+        drawFacetedGem2d(ctx, 0, -2.2, 4.2, 5.2, '#581c87', sec, '#fbcfe8', '#d9a74a');
       }
     } else {
       ctx.fillStyle = sec;
@@ -3720,6 +3135,11 @@ export function renderPaperDollPortrait(
       ctx.ellipse(14, -7, 7, 5.5, 0, 0, TWO_PI);
       ctx.fill();
       ctx.stroke();
+      if (v.armorKind === 'gold') {
+        drawFacetedGem2d(ctx, 0, -2.5, 4.2, 4.6, '#047857', '#10b981', '#a7f3d0', '#fef08a');
+      } else if (v.armor && RARITY_RANK[v.armor.rarity] >= RARITY_RANK.blue) {
+        drawFacetedGem2d(ctx, 0, -2.5, 3.4, 3.8, '#1d4ed8', '#38bdf8', '#7dd3fc', '#d9a74a');
+      }
     }
 
     if (v.hasArmorPulse) {
@@ -3774,7 +3194,7 @@ export function renderPaperDollPortrait(
       const glowCss = hexToCss(glow);
 
       if (v.helmetKind === 'dragon') {
-        // Proposal 1 Dragon Sovereign Crown Helm
+        // W3 Jeweled Filigree Dragon Sovereign Crown Helm
         ctx.beginPath();
         ctx.arc(0, -2, 16.4, Math.PI * 0.98, Math.PI * 0.02);
         ctx.lineTo(16, 4.5);
@@ -3784,7 +3204,7 @@ export function renderPaperDollPortrait(
         ctx.lineTo(-11, 9.5);
         ctx.lineTo(-16, 4.5);
         ctx.closePath();
-        ctx.fillStyle = '#7f1d1d';
+        ctx.fillStyle = '#6b141a';
         ctx.fill();
         ctx.strokeStyle = '#1b0d09';
         ctx.lineWidth = 2.2;
@@ -3795,14 +3215,22 @@ export function renderPaperDollPortrait(
         ctx.fill();
 
         poly2d(ctx, [-15.8, -5.5, 0, -2.2, 15.8, -5.5, 14.5, -1.5, 0, 1.5, -14.5, -1.5]);
-        ctx.fillStyle = '#f59e0b';
+        ctx.fillStyle = '#d9a74a';
         ctx.fill();
         ctx.strokeStyle = '#1b0d09';
         ctx.lineWidth = 1.4;
         ctx.stroke();
 
+        ctx.strokeStyle = '#fff5d6';
+        ctx.lineWidth = 1.05;
+        ctx.beginPath();
+        ctx.moveTo(-13.8, -4.4);
+        ctx.lineTo(0, -1.3);
+        ctx.lineTo(13.8, -4.4);
+        ctx.stroke();
+
         poly2d(ctx, [-2.4, -3, 2.4, -3, 1.6, 5.2, 0, 7.2, -1.6, 5.2]);
-        ctx.fillStyle = '#f59e0b';
+        ctx.fillStyle = '#d9a74a';
         ctx.fill();
         ctx.stroke();
 
@@ -3812,29 +3240,27 @@ export function renderPaperDollPortrait(
           ctx.quadraticCurveTo(dir * 22, -17, dir * 27, -30);
           ctx.quadraticCurveTo(dir * 23, -12, dir * 13.5, -6.5);
           ctx.closePath();
-          ctx.fillStyle = '#f59e0b';
+          ctx.fillStyle = '#d9a74a';
           ctx.fill();
           ctx.strokeStyle = '#1b0d09';
           ctx.lineWidth = 1.8;
           ctx.stroke();
 
-          ctx.strokeStyle = '#fef08a';
-          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = '#fff5d6';
+          ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.moveTo(dir * 13, -10.5);
           ctx.quadraticCurveTo(dir * 21.5, -16.5, dir * 26.2, -28.5);
           ctx.stroke();
         }
 
-        poly2d(ctx, [0, -25.5, 6.2, -13, 3.2, -6.5, -3.2, -6.5, -6.2, -13]);
-        ctx.fillStyle = '#f59e0b';
+        poly2d(ctx, [0, -25.8, 6.4, -13, 3.4, -6.5, -3.4, -6.5, -6.4, -13]);
+        ctx.fillStyle = '#d9a74a';
         ctx.fill();
         ctx.strokeStyle = '#1b0d09';
         ctx.lineWidth = 1.5;
         ctx.stroke();
-        poly2d(ctx, [0, -21.5, 3.8, -13, 0, -8.5, -3.8, -13]);
-        ctx.fillStyle = glowCss;
-        ctx.fill();
+        drawFacetedGem2d(ctx, 0, -13.6, 3.5, 5.0, '#9f1239', '#ef4444', '#fb7185', '#fef08a');
       } else if (v.helmetKind === 'cyber') {
         ctx.fillStyle = '#0f172a';
         ctx.strokeStyle = '#0b0811';
@@ -3843,6 +3269,7 @@ export function renderPaperDollPortrait(
         ctx.roundRect(-16.4, -17, 32.8, 22.8, 10.5);
         ctx.fill();
         ctx.stroke();
+        drawFacetedGem2d(ctx, 0, -11.5, 2.8, 3.6, '#1d4ed8', glowCss, '#e0f2fe', '#fff5d6');
         for (const dir of [-1, 1] as const) {
           poly2d(ctx, [dir * 15, -7, dir * 24.5, -17.5, dir * 19.5, -0.5]);
           ctx.fillStyle = '#1e293b';
@@ -3864,14 +3291,14 @@ export function renderPaperDollPortrait(
         ctx.roundRect(-8.5, -0.8, 18, 2.2, 1);
         ctx.fill();
       } else if (v.helmetKind === 'lotus') {
-        ctx.fillStyle = '#f59e0b';
+        ctx.fillStyle = '#d9a74a';
         ctx.strokeStyle = '#0b0811';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.roundRect(-14.8, -14.5, 29.6, 5.4, 2.2);
         ctx.fill();
         ctx.stroke();
-        ctx.strokeStyle = '#fef08a';
+        ctx.strokeStyle = '#fff5d6';
         ctx.lineWidth = 2.4;
         ctx.beginPath();
         ctx.moveTo(-22, -15.5);
@@ -3882,12 +3309,13 @@ export function renderPaperDollPortrait(
         ctx.fill();
         poly2d(ctx, [12, -13.5, 14, -22, 6, -15.5]);
         ctx.fill();
-        poly2d(ctx, [0, -29.5, 5.2, -16, 0, -11.5, -5.2, -16]);
-        ctx.fillStyle = glowCss;
+        poly2d(ctx, [0, -29.5, 5.6, -16, 0, -11.5, -5.6, -16]);
+        ctx.fillStyle = '#d9a74a';
         ctx.fill();
-        ctx.strokeStyle = '#fef08a';
-        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = '#fff5d6';
+        ctx.lineWidth = 1.3;
         ctx.stroke();
+        drawFacetedGem2d(ctx, 0, -17.5, 3.6, 5.2, '#0f766e', glowCss, '#99f6e4', '#fff5d6');
       } else if (v.helmetKind === 'reaper') {
         poly2d(ctx, [-17.5, 6.5, -18.5, -9, -11, -21, 0, -26.5, 11.5, -20.5, 18.5, -8.5, 17.5, 6.5, 12.5, -4, -12.5, -4]);
         ctx.fillStyle = '#160a24';
@@ -3899,24 +3327,17 @@ export function renderPaperDollPortrait(
         ctx.beginPath();
         ctx.roundRect(-11.5, -4.5, 23, 11.8, 4.5);
         ctx.fill();
+        drawFacetedGem2d(ctx, 0, -15.5, 3.0, 4.0, '#581c87', sec, '#fda4af', '#d9a74a');
       } else if (v.helmetKind === 'gold_crown') {
         poly2d(ctx, [-15, -8.5, -17.5, -22, -9.5, -15, -5.5, -23.5, 0, -27.5, 5.5, -23.5, 9.5, -15, 17.5, -22, 15, -8.5]);
-        ctx.fillStyle = '#f59e0b';
+        ctx.fillStyle = '#d9a74a';
         ctx.fill();
         ctx.strokeStyle = '#1b0d09';
         ctx.lineWidth = 1.9;
         ctx.stroke();
-        poly2d(ctx, [0, -20.5, 3.8, -15.5, 0, -11.5, -3.8, -15.5]);
-        ctx.fillStyle = '#34d399';
-        ctx.fill();
-        ctx.fillStyle = '#f43f5e';
-        ctx.beginPath();
-        ctx.arc(-9.5, -14.2, 2.3, 0, TWO_PI);
-        ctx.fill();
-        ctx.fillStyle = '#38bdf8';
-        ctx.beginPath();
-        ctx.arc(9.5, -14.2, 2.3, 0, TWO_PI);
-        ctx.fill();
+        drawFacetedGem2d(ctx, 0, -16.0, 3.8, 4.6, '#047857', '#34d399', '#d1fae5', '#fff5d6');
+        drawFacetedGem2d(ctx, -9.5, -14.2, 2.4, 2.8, '#9f1239', '#f43f5e', '#fb7185', '#fff5d6');
+        drawFacetedGem2d(ctx, 9.5, -14.2, 2.4, 2.8, '#1d4ed8', '#38bdf8', '#7dd3fc', '#fff5d6');
       } else if (v.helmetKind === 'thunder') {
         ctx.fillStyle = pri;
         ctx.strokeStyle = '#0b0811';
@@ -3933,6 +3354,7 @@ export function renderPaperDollPortrait(
           ctx.lineWidth = 1.5;
           ctx.stroke();
         }
+        drawFacetedGem2d(ctx, 0, -10.5, 3.0, 3.8, '#1d4ed8', '#60a5fa', '#7dd3fc', '#fff5d6');
       } else {
         ctx.fillStyle = pri;
         ctx.strokeStyle = '#0b0811';
@@ -3973,265 +3395,50 @@ export function renderPaperDollPortrait(
   }
   ctx.restore();
 
-  // --- LAYER 6: Main Weapon with Blazing Molten / Plasma Glow ---
+  // --- LAYER 6: W3 Baked Jeweled Filigree Main Weapon + Soft Volumetric Optical Halo & Star Glints ---
   ctx.save();
-  const wepX = v.weaponArchetype === 'flyingsword' ? 23 : 13.5;
-  const wepY = v.weaponArchetype === 'flyingsword' ? -34 + Math.sin(elapsedSec * 4.5) * 3.5 : -22 + breath;
+  const wepX = v.weaponArchetype === 'flyingsword' ? 19 : 13;
+  const wepY =
+    v.weaponArchetype === 'flyingsword'
+      ? -30 + Math.sin(elapsedSec * 4.5) * 3.2
+      : v.weaponArchetype === 'doublesaber'
+        ? -24 + breath
+        : -22 + breath;
   const wepRot =
     v.weaponArchetype === 'staff'
       ? -1.1
       : v.weaponArchetype === 'bow'
         ? -0.1
-        : -0.74 + Math.sin(elapsedSec * 3.2) * 0.06;
+        : v.weaponArchetype === 'flyingsword'
+          ? -1.0 + Math.sin(elapsedSec * 3.1) * 0.06
+          : v.weaponArchetype === 'doublesaber'
+            ? -0.84 + Math.sin(elapsedSec * 3.2) * 0.06
+            : v.weaponArchetype === 'greatsword'
+              ? -0.94 + Math.sin(elapsedSec * 3.2) * 0.05
+              : -0.86 + Math.sin(elapsedSec * 3.2) * 0.06;
   ctx.translate(wepX, wepY);
   ctx.rotate(wepRot);
+  // Note: weaponLengthScale is already baked into JeweledRelicTextures blade elongation!
   const portraitBladeBonus =
     v.dominantSetId === 'astral_saber' && v.dominantSetCount >= 6
-      ? 1.18
+      ? 1.03
       : v.dominantSetId === 'dragon_sovereign' && v.dominantSetCount >= 6
-        ? 1.1
+        ? 1.02
         : 1.0;
-  ctx.scale(v.weaponLengthScale * portraitBladeBonus, v.weaponLengthScale * portraitBladeBonus);
+  ctx.scale(portraitBladeBonus, portraitBladeBonus);
   {
-    const pri = hexToCss(v.weaponPrimary);
-    const sec = hexToCss(v.weaponSecondary);
-    const glow = v.weaponGlowColor;
-    const glowCss = hexToCss(glow);
+    const bakedWeapon = getBakedWeaponRelic(buildWeaponBakeParams(v));
+    const bloomBreath = 0.86 + 0.14 * Math.sin(elapsedSec * 4.6);
+    const bloomScalePulse = 1 + 0.018 * Math.sin(elapsedSec * 3.9);
+    const bloomAlpha = clamp((0.28 + Math.min(1, v.weaponGlow) * 0.14) * bloomBreath, 0.24, 0.44);
 
-    if (v.weaponArchetype === 'doublesaber') {
-      const secondHex = v.weaponSecondary !== v.weaponPrimary ? v.weaponSecondary : glow;
-      const secondCss = hexToCss(secondHex);
-      drawRadialGlow2d(ctx, 32, 0, 36, 14, glow, 0.78);
-      drawRadialGlow2d(ctx, -32, 0, 36, 14, secondHex, 0.78);
-
-      ctx.fillStyle = '#0f172a';
-      ctx.strokeStyle = '#0b0811';
-      ctx.lineWidth = 1.7;
-      ctx.beginPath();
-      ctx.roundRect(-12, -3.6, 24, 7.2, 2.5);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = glowCss;
-      ctx.beginPath();
-      ctx.roundRect(12, -3.8, 40, 7.6, 3.8);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.roundRect(12.5, -1.7, 38, 3.4, 1.7);
-      ctx.fill();
-
-      ctx.fillStyle = secondCss;
-      ctx.beginPath();
-      ctx.roundRect(-52, -3.8, 40, 7.6, 3.8);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.roundRect(-50.5, -1.7, 38, 3.4, 1.7);
-      ctx.fill();
-    } else if (v.weaponArchetype === 'saber' && v.isPlasmaBlade) {
-      drawRadialGlow2d(ctx, 29, 0, 38, 16, glow, 0.82);
-      ctx.fillStyle = v.isGreedSaber ? '#92400e' : '#1e293b';
-      ctx.beginPath();
-      ctx.roundRect(-9.5, -2.6, 12, 5.2, 2);
-      ctx.fill();
-      ctx.fillStyle = v.isGreedSaber ? '#f59e0b' : sec;
-      ctx.beginPath();
-      ctx.roundRect(1.8, -7, 4.8, 14, 2);
-      ctx.fill();
-
-      ctx.fillStyle = glowCss;
-      ctx.beginPath();
-      ctx.roundRect(6, -3.8, 46, 7.6, 3.8);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.roundRect(7, -1.7, 43.5, 3.4, 1.7);
-      ctx.fill();
-    } else if (v.weaponArchetype === 'greatsword' && v.isScytheWeapon) {
-      drawRadialGlow2d(ctx, 48, 12, 34, 30, glow, 0.62);
-      ctx.fillStyle = '#1a0b2e';
-      ctx.strokeStyle = '#0b0811';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.roundRect(-18, -2.5, 62, 5, 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.moveTo(41, -4);
-      ctx.quadraticCurveTo(56, -6, 61, 8);
-      ctx.quadraticCurveTo(56, 25, 36, 33);
-      ctx.quadraticCurveTo(47, 19, 46, 9);
-      ctx.quadraticCurveTo(45, 3, 37, 2);
-      ctx.closePath();
-      ctx.fillStyle = '#2e1065';
-      ctx.fill();
-      ctx.strokeStyle = '#0b0811';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      ctx.strokeStyle = sec;
-      ctx.lineWidth = 2.8;
-      ctx.beginPath();
-      ctx.moveTo(46, 5);
-      ctx.quadraticCurveTo(52, 16, 37, 32);
-      ctx.quadraticCurveTo(55, 22, 58, 8);
-      ctx.stroke();
-    } else if (v.weaponArchetype === 'greatsword' && v.isDragonGreatsword) {
-      drawRadialGlow2d(ctx, 36, 0, 48, 22, MAGMA_ORANGE, 0.68);
-      drawRadialGlow2d(ctx, 52, 0, 24, 14, GOLD_BRIGHT, 0.54);
-      ctx.fillStyle = '#1c1210';
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.roundRect(-14, -3.2, 15, 6.4, 2.2);
-      ctx.fill();
-      ctx.stroke();
-
-      poly2d(ctx, [0, -14, 9, -8.5, 11, -5, 11, 5, 9, 8.5, 0, 14, 4.5, 0]);
-      ctx.fillStyle = '#f59e0b';
-      ctx.fill();
-      ctx.strokeStyle = '#1b0d09';
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-
-      poly2d(ctx, [8, -8.5, 22, -9.8, 26, -7.2, 34, -10.8, 49, -9.2, 65, 0, 49, 9.2, 34, 10.8, 26, 7.2, 22, 9.8, 8, 8.5]);
-      ctx.fillStyle = '#26100e';
-      ctx.fill();
-      ctx.strokeStyle = '#1b0d09';
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-
-      poly2d(ctx, [10, -7.2, 22, -8.2, 34, -9, 48, -7.5, 62, 0, 48, 7.5, 34, 9, 22, 8.2, 10, 7.2]);
-      ctx.fillStyle = '#ff6b1a';
-      ctx.fill();
-      ctx.strokeStyle = '#fef08a';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      poly2d(ctx, [11, -2.8, 48, -2.4, 58, 0, 48, 2.4, 11, 2.8]);
-      ctx.fillStyle = '#fef08a';
-      ctx.fill();
-      poly2d(ctx, [13, -1.4, 46, -1.1, 53, 0, 46, 1.1, 13, 1.4]);
-      ctx.fillStyle = '#fff8dc';
-      ctx.fill();
-    } else if (v.weaponArchetype === 'greatsword') {
-      if (v.weaponGlow >= 0.3) drawRadialGlow2d(ctx, 35, 0, 44, 20, glow, 0.58);
-      ctx.fillStyle = '#1e293b';
-      ctx.beginPath();
-      ctx.roundRect(-12, -3, 14, 6, 2);
-      ctx.fill();
-      poly2d(ctx, [1, -11.5, 8.5, -7, 8.5, 7, 1, 11.5, 4, 0]);
-      ctx.fillStyle = sec;
-      ctx.fill();
-      poly2d(ctx, [7, -8.2, 46, -9.4, 61, 0, 46, 9.4, 7, 8.2]);
-      ctx.fillStyle = pri;
-      ctx.fill();
-      ctx.strokeStyle = '#0b0811';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      poly2d(ctx, [11, -3, 46, -2.3, 54, 0, 46, 2.3, 11, 3]);
-      ctx.fillStyle = v.weaponGlow >= 0.3 ? glowCss : '#ffffff';
-      ctx.fill();
-    } else if (v.weaponArchetype === 'hammer') {
-      if (v.weaponGlow >= 0.25) drawRadialGlow2d(ctx, 32, 0, 28, 28, glow, 0.58);
-      ctx.fillStyle = v.isAsgardHammer ? '#3b2618' : '#334155';
-      ctx.beginPath();
-      ctx.roundRect(-12, -2.8, 40, 5.6, 2);
-      ctx.fill();
-      poly2d(ctx, [21, -14.5, 42, -14.5, 46.5, -10, 46.5, 10, 42, 14.5, 21, 14.5, 18, 10, 18, -10]);
-      ctx.fillStyle = pri;
-      ctx.fill();
-      ctx.strokeStyle = '#0b0811';
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-      ctx.fillStyle = '#f59e0b';
-      ctx.fillRect(17.5, -14.5, 4.8, 29);
-      ctx.fillRect(41.2, -14.5, 4.8, 29);
-      ctx.strokeStyle = '#fef08a';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.moveTo(27, -7.5);
-      ctx.lineTo(35, -1.5);
-      ctx.lineTo(29.5, 1);
-      ctx.lineTo(37.5, 8);
-      ctx.stroke();
-    } else if (v.weaponArchetype === 'staff') {
-      drawRadialGlow2d(ctx, 45, 0, 26, 26, glow, 0.74);
-      ctx.fillStyle = pri;
-      ctx.beginPath();
-      ctx.roundRect(-15, -2.6, 50, 5.2, 2.2);
-      ctx.fill();
-      poly2d(ctx, [45, -8.5, 53.5, 0, 45, 8.5, 36.5, 0]);
-      ctx.fillStyle = glowCss;
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(45, 0, 3.8, 0, TWO_PI);
-      ctx.fill();
-    } else if (v.weaponArchetype === 'flyingsword') {
-      drawRadialGlow2d(ctx, 28, 0, 36, 15, glow, 0.74);
-      ctx.strokeStyle = '#fef08a';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(-11, 0);
-      ctx.quadraticCurveTo(-18, 4, -22, 1);
-      ctx.stroke();
-      poly2d(ctx, [-1, -8.8, 5, -5.5, 7, 0, 5, 5.5, -1, 8.8, 2.5, 0]);
-      ctx.fillStyle = '#f59e0b';
-      ctx.fill();
-      poly2d(ctx, [5, -5.2, 40, -3.8, 53, 0, 40, 3.8, 5, 5.2]);
-      ctx.fillStyle = glowCss;
-      ctx.fill();
-      ctx.strokeStyle = '#fef08a';
-      ctx.lineWidth = 1.3;
-      ctx.stroke();
-      poly2d(ctx, [7, -2.2, 38, -1.6, 47, 0, 38, 1.6, 7, 2.2]);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-    } else if (v.weaponArchetype === 'bow') {
-      drawRadialGlow2d(ctx, 17, 0, 24, 28, glow, 0.58);
-      ctx.strokeStyle = pri;
-      ctx.lineWidth = 4.4;
-      ctx.beginPath();
-      ctx.moveTo(0, -22);
-      ctx.quadraticCurveTo(18.5, 0, 0, 22);
-      ctx.stroke();
-      ctx.strokeStyle = glowCss;
-      ctx.lineWidth = 1.9;
-      ctx.beginPath();
-      ctx.moveTo(0, -21);
-      ctx.lineTo(-7, 0);
-      ctx.lineTo(0, 21);
-      ctx.stroke();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2.3;
-      ctx.beginPath();
-      ctx.moveTo(-7, 0);
-      ctx.lineTo(25, 0);
-      ctx.stroke();
-    } else {
-      if (v.weaponGlow >= 0.28) drawRadialGlow2d(ctx, 27, 0, 28, 12, glow, 0.44);
-      ctx.fillStyle = '#1e293b';
-      ctx.beginPath();
-      ctx.roundRect(-9.5, -2.6, 12, 5.2, 2);
-      ctx.fill();
-      ctx.fillStyle = sec;
-      ctx.beginPath();
-      ctx.roundRect(1.8, -7, 4.8, 14, 2);
-      ctx.fill();
-      poly2d(ctx, [6, -4.5, 43, -3.3, 52, 0, 43, 3.3, 6, 4.5]);
-      ctx.fillStyle = pri;
-      ctx.fill();
-      ctx.strokeStyle = '#0b0811';
-      ctx.lineWidth = 1.7;
-      ctx.stroke();
-    }
+    drawBakedLayer2d(ctx, bakedWeapon.base, 1, false, 1);
+    drawBakedLayer2d(ctx, bakedWeapon.bloom, bloomAlpha, true, bloomScalePulse);
+    drawRelicGlints2d(ctx, bakedWeapon.glintPoints, elapsedSec, 0.9);
   }
   ctx.restore();
 
-  // --- LAYER 7: Dark Gold Set Foreground Auras, Orbiting Motes & Sparkling Star Flares ---
+  // --- LAYER 7: Refined Dark Gold Set Stardust Accents, Orbiting Motes & Sparkling Star Flares ---
   if (v.dominantSetId && v.dominantSetCount >= 2) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -4239,64 +3446,37 @@ export function renderPaperDollPortrait(
     const accentCss = hexToCss(v.setAccentColor);
     const cnt = v.dominantSetCount;
 
-    if (v.dominantSetId === 'dragon_sovereign' && cnt >= 3) {
-      ctx.globalAlpha = 0.48 + 0.22 * Math.sin(elapsedSec * 4.4);
-      ctx.translate(0, -32 + breath);
-      ctx.strokeStyle = themeCss;
-      ctx.lineWidth = cnt >= 4 ? 2.2 : 1.5;
-      ctx.beginPath();
-      ctx.arc(0, 0, 29, 0, TWO_PI);
-      ctx.stroke();
-    } else if (v.dominantSetId === 'astral_saber' && cnt >= 3) {
-      ctx.globalAlpha = 0.78;
-      ctx.translate(0, -32 + breath);
-      ctx.save();
-      ctx.rotate(elapsedSec * 0.9);
-      ctx.strokeStyle = themeCss;
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 40, 15.5, 0, 0, TWO_PI);
-      ctx.stroke();
-      if (cnt >= 6) {
-        ctx.strokeStyle = accentCss;
-        ctx.beginPath();
-        ctx.ellipse(0, 0, 16, 42, 0, 0, TWO_PI);
-        ctx.stroke();
-        ctx.strokeStyle = 'rgba(255,255,255,0.52)';
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        ctx.arc(0, 0, 44, 0, TWO_PI);
-        ctx.stroke();
-      }
-      ctx.restore();
-      if (cnt >= 5) {
-        for (let i = 0; i < 4; i++) {
-          const a = elapsedSec * 4.2 + (i / 4) * TWO_PI;
-          const bx = Math.cos(a) * 35;
-          const by = Math.sin(a) * 19;
-          ctx.fillStyle = i % 2 === 0 ? '#00f5ff' : '#c026d3';
-          ctx.beginPath();
-          ctx.arc(bx, by, 3.2, 0, TWO_PI);
-          ctx.fill();
-        }
+    if (v.dominantSetId === 'astral_saber' && cnt >= 5) {
+      // Sleek wide orbiting funnel motes (no wireframe rings across hero's face!)
+      ctx.translate(0, -30 + breath);
+      for (let i = 0; i < 4; i++) {
+        const a = elapsedSec * 3.8 + (i / 4) * TWO_PI;
+        const bx = Math.cos(a) * 42;
+        const by = Math.sin(a) * 18;
+        drawStarSparkle2d(ctx, bx, by, 3.6, i % 2 === 0 ? '#00f5ff' : '#c026d3', 0.82);
       }
     } else if (v.dominantSetId === 'celestial_lotus' && cnt >= 4) {
-      ctx.globalAlpha = 0.8;
-      ctx.translate(0, -32 + breath);
-      ctx.rotate(elapsedSec * 1.0);
-      const petals = cnt >= 6 ? 8 : 5;
-      for (let i = 0; i < petals; i++) {
-        const a = (i / petals) * TWO_PI;
-        ctx.fillStyle = i % 2 === 0 ? themeCss : accentCss;
-        ctx.beginPath();
-        ctx.ellipse(Math.cos(a) * 36, Math.sin(a) * 36, 6.2, 2.9, a, 0, TWO_PI);
-        ctx.fill();
+      // Delicate pinpoint jade & champagne-gold stardust glints orbiting wide around the 9-sword Bagua halo
+      ctx.translate(0, -34 + breath);
+      const glints = cnt >= 6 ? 8 : 5;
+      for (let i = 0; i < glints; i++) {
+        const a = elapsedSec * 0.48 + (i / glints) * TWO_PI;
+        const r = i % 2 === 0 ? 45 : 41;
+        const tw = 0.5 + 0.5 * Math.sin(elapsedSec * 3.8 + i * 1.4);
+        drawStarSparkle2d(
+          ctx,
+          Math.cos(a) * r,
+          Math.sin(a) * r,
+          i % 2 === 0 ? 3.4 : 2.4,
+          i % 2 === 0 ? '#e9fffb' : '#fff5d6',
+          0.35 + 0.55 * tw,
+        );
       }
     } else if (v.dominantSetId === 'asgard_thunder' && cnt >= 3) {
-      ctx.globalAlpha = 0.55 + 0.42 * Math.abs(Math.sin(elapsedSec * 18));
+      ctx.globalAlpha = 0.45 + 0.38 * Math.abs(Math.sin(elapsedSec * 18));
       ctx.translate(0, -32 + breath);
       ctx.strokeStyle = accentCss;
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 2.0;
       ctx.beginPath();
       ctx.moveTo(-28, -14);
       ctx.lineTo(-17, -2);
@@ -4308,26 +3488,27 @@ export function renderPaperDollPortrait(
       ctx.lineTo(14, 18);
       ctx.stroke();
     } else if (v.dominantSetId === 'abyss_reaper' && cnt >= 3) {
-      ctx.globalAlpha = 0.72;
+      ctx.globalAlpha = 0.52;
       ctx.translate(0, -32 + breath);
       ctx.strokeStyle = themeCss;
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.arc(0, 0, 32, 0, TWO_PI);
+      ctx.arc(0, 0, 34, 0, TWO_PI);
       ctx.stroke();
       if (cnt >= 4) {
         ctx.strokeStyle = accentCss;
+        ctx.lineWidth = 1.3;
         ctx.beginPath();
-        ctx.arc(0, 0, 38, 0, TWO_PI);
+        ctx.arc(0, 0, 40, 0, TWO_PI);
         ctx.stroke();
       }
     } else if (v.dominantSetId === 'greed_dragon' && cnt >= 2) {
-      ctx.globalAlpha = 0.75;
+      ctx.globalAlpha = 0.52;
       ctx.translate(0, -32 + breath);
       ctx.strokeStyle = themeCss;
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.arc(0, 0, 33, 0, TWO_PI);
+      ctx.arc(0, 0, 35, 0, TWO_PI);
       ctx.stroke();
     }
     ctx.restore();

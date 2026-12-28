@@ -10,8 +10,10 @@ import type { ActiveSetBonus, ItemInstance, RarityTier } from '../types';
 import { formatCompactNumber } from '../utils/math';
 import { GildedCornerOrnament, GildedDivider, GildedIcon } from './gildedChrome';
 import {
+  I3RarityCornerFrame,
   ItemIconSvg,
   TRIGGER_AFFIX_DESCRIPTIONS,
+  getRarityCardStyle,
   itemToIconProps,
 } from './itemVisuals';
 
@@ -135,15 +137,11 @@ export const ItemTooltip: React.FC<ItemTooltipProps> = React.memo(
         >
           {/* Jeweled Iron Icon Socket */}
           <div
-            className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border bg-[radial-gradient(circle_at_35%_25%,rgba(255,244,214,0.12),rgba(11,8,7,0.96)_72%)] shadow-[inset_0_2px_6px_rgba(0,0,0,0.85)]"
-            style={{
-              borderColor: isDarkGold ? '#f59e0b' : `${rarityCfg.colorHex}b3`,
-              boxShadow: isDarkGold
-                ? '0 0 12px rgba(245,158,11,0.42), inset 0 1px 0 rgba(254,240,138,0.45), inset 0 0 8px rgba(124,45,18,0.75)'
-                : `0 0 10px ${rarityCfg.colorHex}33, inset 0 1px 0 rgba(247,222,154,0.22)`,
-            }}
+            className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border"
+            style={getRarityCardStyle(item.rarity)}
           >
-            <ItemIconSvg {...itemToIconProps(item)} className="h-7 w-7" />
+            <I3RarityCornerFrame rarity={item.rarity} size="xs" />
+            <ItemIconSvg {...itemToIconProps(item)} className="relative z-10 h-10 w-10" />
           </div>
 
           <div className="min-w-0 flex-1">

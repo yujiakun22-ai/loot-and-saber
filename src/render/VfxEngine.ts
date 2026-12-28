@@ -73,6 +73,8 @@ interface PooledSlash {
   bloomB: Sprite;
   tipFlareA: Sprite;
   tipFlareB: Sprite;
+  arcGlintA: Sprite;
+  arcGlintB: Sprite;
   tipBaseScale: number;
   age: number;
   lifetime: number;
@@ -250,6 +252,7 @@ function drawSingleCrescentBand(
   fill: number,
   alpha: number,
   offsetX: number,
+  taperPower = 0.62,
 ): void {
   const outerR = radius + outerPad;
   for (let i = 0; i <= segments; i++) {
@@ -260,13 +263,13 @@ function drawSingleCrescentBand(
     if (i === 0) g.moveTo(px, py);
     else g.lineTo(px, py);
   }
-  // Tapered inner trailing curve (thicker toward leading tip for ferocious cleave sweep)
+  // Tapered inner trailing curve (thicker toward leading tip for sleek gossamer cleave sweep)
   for (let i = segments; i >= 0; i--) {
     const t = i / segments;
     const a = angleOffset - halfArc + t * halfArc * 2;
     const belly = Math.sin(t * Math.PI);
-    const leadBias = 0.54 + 0.46 * t;
-    const localThick = innerThickness * Math.pow(belly, 0.54) * leadBias;
+    const leadBias = 0.48 + 0.52 * t;
+    const localThick = innerThickness * Math.pow(belly, taperPower) * leadBias;
     const r = Math.max(8, outerR - localThick);
     g.lineTo(offsetX + Math.cos(a) * r, Math.sin(a) * r);
   }
@@ -286,7 +289,7 @@ function drawCrescentIntoGraphics(
   g.clear();
   const bladeCount = isDouble ? 2 : 1;
   const clampedArc = clamp(arcRad, 0.45, Math.PI * 1.92);
-  const segments = clampedArc > Math.PI * 1.1 ? 28 : 20;
+  const segments = clampedArc > Math.PI * 1.1 ? 32 : 24;
   const outerAuraCol = deriveHotOuterColor(color);
   const hotMidCol = deriveHotMidColor(color);
 
@@ -294,89 +297,140 @@ function drawCrescentIntoGraphics(
     const angleOffset = b === 0 ? 0 : Math.PI;
     const halfArc = isDouble ? Math.min(clampedArc * 0.48, Math.PI * 0.68) : clampedArc * 0.5;
 
-    // 1. Wide molten/saturated outer heat-haze ribbon
+    // W3 Volumetric 5-layer translucent optical bloom falloff (feathered atmospheric veil, no harsh stripe!)
+    // Layer 1: Wide misty atmospheric gossamer halo
     if (secondaryGlow) {
       drawSingleCrescentBand(
         g,
         radius,
         angleOffset,
-        Math.min(Math.PI * 0.96, halfArc + 0.08),
+        Math.min(Math.PI * 0.98, halfArc + 0.12),
         segments,
-        width * 0.42,
-        width * 1.95,
+        width * 0.68,
+        width * 2.55,
         outerAuraCol,
-        0.3,
+        0.11,
         offsetX,
+        0.72,
+      );
+
+      // Layer 2: Soft feathered outer optical bloom skirt
+      drawSingleCrescentBand(
+        g,
+        radius,
+        angleOffset,
+        Math.min(Math.PI * 0.96, halfArc + 0.06),
+        segments,
+        width * 0.4,
+        width * 1.82,
+        outerAuraCol,
+        0.18,
+        offsetX,
+        0.66,
       );
     }
 
-    // 2. Saturated main energy crescent body
+    // Layer 3: Translucent saturated energy veil (silky glass glow, not opaque cartoon block)
     drawSingleCrescentBand(
       g,
       radius,
       angleOffset,
       halfArc,
       segments,
-      width * 0.14,
+      width * 0.18,
       width * 1.18,
       color,
-      0.86,
+      secondaryGlow ? 0.34 : 0.52,
       offsetX,
+      0.62,
     );
 
-    // 3. Hot golden/luminous inner-edge energy band
+    // Layer 4: Luminous incandescent inner bevel sheen
     drawSingleCrescentBand(
       g,
       radius,
       angleOffset,
-      halfArc * 0.95,
+      halfArc * 0.94,
       segments,
-      width * 0.04,
-      width * 0.62,
+      width * 0.05,
+      width * 0.56,
       hotMidCol,
-      0.92,
+      secondaryGlow ? 0.54 : 0.68,
       offsetX,
+      0.58,
     );
 
-    // 4. Razor-sharp incandescent white-gold leading edge
+    // Layer 5: Razor-sharp honed white-gold leading bevel edge
     drawSingleCrescentBand(
       g,
       radius,
       angleOffset,
-      halfArc * 0.88,
+      halfArc * 0.89,
       segments,
       0,
-      Math.max(3.2, width * 0.27),
-      0xfffef2,
-      1.0,
+      Math.max(2.2, width * 0.2),
+      0xfffef6,
+      0.96,
       offsetX,
+      0.52,
     );
 
-    // 5. Internal sweeping kinetic energy streak lines (gives hand-painted cleave texture!)
-    if (secondaryGlow && width >= 12) {
-      const innerStreakR1 = Math.max(12, radius - width * 0.44);
-      const innerStreakR2 = Math.max(10, radius - width * 0.78);
-      const startA1 = angleOffset - halfArc * 0.84;
-      const endA1 = angleOffset + halfArc * 0.88;
-      for (let i = 0; i <= 12; i++) {
-        const a = startA1 + (i / 12) * (endA1 - startA1);
-        const px = offsetX + Math.cos(a) * innerStreakR1;
-        const py = Math.sin(a) * innerStreakR1;
-        if (i === 0) g.moveTo(px, py);
-        else g.lineTo(px, py);
-      }
-      g.stroke({ color: 0xfff7cc, width: Math.max(1.5, width * 0.08), alpha: 0.68, cap: 'round' });
+    // Specular jewel-bevel pinpoint rim line along the outer leading sweep
+    const specStart = angleOffset - halfArc * 0.82;
+    const specEnd = angleOffset + halfArc * 0.88;
+    const specSteps = 16;
+    for (let i = 0; i <= specSteps; i++) {
+      const a = specStart + (i / specSteps) * (specEnd - specStart);
+      const px = offsetX + Math.cos(a) * (radius - 0.4);
+      const py = Math.sin(a) * (radius - 0.4);
+      if (i === 0) g.moveTo(px, py);
+      else g.lineTo(px, py);
+    }
+    g.stroke({
+      color: 0xffffff,
+      width: Math.max(1.2, width * 0.065),
+      alpha: 0.9,
+      cap: 'round',
+    });
 
-      const startA2 = angleOffset - halfArc * 0.72;
-      const endA2 = angleOffset + halfArc * 0.62;
-      for (let i = 0; i <= 10; i++) {
-        const a = startA2 + (i / 10) * (endA2 - startA2);
-        const px = offsetX + Math.cos(a) * innerStreakR2;
-        const py = Math.sin(a) * innerStreakR2;
+    // Delicate gossamer trailing silk-wisp filaments inside the slash wake
+    if (secondaryGlow && width >= 11) {
+      const streak1R = Math.max(12, radius - width * 0.34);
+      const streak2R = Math.max(10, radius - width * 0.64);
+      const streak3R = Math.max(9, radius - width * 0.96);
+
+      const s1Start = angleOffset - halfArc * 0.86;
+      const s1End = angleOffset + halfArc * 0.84;
+      for (let i = 0; i <= 14; i++) {
+        const a = s1Start + (i / 14) * (s1End - s1Start);
+        const px = offsetX + Math.cos(a) * streak1R;
+        const py = Math.sin(a) * streak1R;
         if (i === 0) g.moveTo(px, py);
         else g.lineTo(px, py);
       }
-      g.stroke({ color: outerAuraCol, width: Math.max(1.4, width * 0.09), alpha: 0.54, cap: 'round' });
+      g.stroke({ color: 0xfff9db, width: Math.max(1.1, width * 0.055), alpha: 0.42, cap: 'round' });
+
+      const s2Start = angleOffset - halfArc * 0.78;
+      const s2End = angleOffset + halfArc * 0.68;
+      for (let i = 0; i <= 12; i++) {
+        const a = s2Start + (i / 12) * (s2End - s2Start);
+        const px = offsetX + Math.cos(a) * streak2R;
+        const py = Math.sin(a) * streak2R;
+        if (i === 0) g.moveTo(px, py);
+        else g.lineTo(px, py);
+      }
+      g.stroke({ color: hotMidCol, width: Math.max(1.0, width * 0.05), alpha: 0.3, cap: 'round' });
+
+      const s3Start = angleOffset - halfArc * 0.66;
+      const s3End = angleOffset + halfArc * 0.48;
+      for (let i = 0; i <= 10; i++) {
+        const a = s3Start + (i / 10) * (s3End - s3Start);
+        const px = offsetX + Math.cos(a) * streak3R;
+        const py = Math.sin(a) * streak3R;
+        if (i === 0) g.moveTo(px, py);
+        else g.lineTo(px, py);
+      }
+      g.stroke({ color: outerAuraCol, width: Math.max(0.9, width * 0.045), alpha: 0.2, cap: 'round' });
     }
   }
 }
@@ -669,7 +723,27 @@ export class VfxEngine {
         tipFlareB.blendMode = 'add';
         tipFlareB.visible = false;
 
-        container.addChild(outerBloomA, outerBloomB, bloomA, bloomB, ribbon, tipFlareA, tipFlareB);
+        const arcGlintA = new Sprite(this.atlas.star);
+        arcGlintA.anchor.set(0.5);
+        arcGlintA.blendMode = 'add';
+        arcGlintA.visible = false;
+
+        const arcGlintB = new Sprite(this.atlas.star);
+        arcGlintB.anchor.set(0.5);
+        arcGlintB.blendMode = 'add';
+        arcGlintB.visible = false;
+
+        container.addChild(
+          outerBloomA,
+          outerBloomB,
+          bloomA,
+          bloomB,
+          ribbon,
+          tipFlareA,
+          tipFlareB,
+          arcGlintA,
+          arcGlintB,
+        );
         this.midLayer.addChild(container);
         return {
           container,
@@ -680,6 +754,8 @@ export class VfxEngine {
           bloomB,
           tipFlareA,
           tipFlareB,
+          arcGlintA,
+          arcGlintB,
           tipBaseScale: 0.55,
           age: 0,
           lifetime: 0.22,
@@ -694,6 +770,8 @@ export class VfxEngine {
         s.outerBloomB.visible = false;
         s.bloomB.visible = false;
         s.tipFlareB.visible = false;
+        s.arcGlintA.visible = false;
+        s.arcGlintB.visible = false;
         s.age = 0;
       },
       {
@@ -1109,27 +1187,27 @@ export class VfxEngine {
       this.budget.enableSecondaryGlow,
     );
 
-    // Position additive molten outer aura & saturated crescent bloom sprites cleanly over the ribbon
-    const bloomScale = (drawRadius * 2.18) / 140;
+    // Position soft volumetric outer optical halo & feathered crescent bloom sprites cleanly over the ribbon
+    const bloomScale = (drawRadius * 2.2) / 140;
     slot.outerBloomA.visible = this.budget.enableSecondaryGlow;
     if (this.budget.enableSecondaryGlow) {
       slot.outerBloomA.tint = outerAuraCol;
-      slot.outerBloomA.scale.set(bloomScale * 1.15);
-      slot.outerBloomA.rotation = -0.06;
-      slot.outerBloomA.alpha = 0.44;
+      slot.outerBloomA.scale.set(bloomScale * 1.24);
+      slot.outerBloomA.rotation = -0.05;
+      slot.outerBloomA.alpha = 0.34;
     }
 
     slot.bloomA.tint = color;
-    slot.bloomA.scale.set(bloomScale);
+    slot.bloomA.scale.set(bloomScale * 1.04);
     slot.bloomA.rotation = 0;
-    slot.bloomA.alpha = this.budget.enableSecondaryGlow ? 0.68 : 0.42;
+    slot.bloomA.alpha = this.budget.enableSecondaryGlow ? 0.54 : 0.36;
 
-    // Blazing star-flare riding the razor leading tip of the slash arc!
-    const leadTipAngle = halfArc * 0.86;
-    const tipBaseScale = clamp(drawRadius / 165, 0.42, 0.96);
+    // Pinpoint jewel-bevel star flare riding the razor leading tip of the slash arc!
+    const leadTipAngle = halfArc * 0.87;
+    const tipBaseScale = clamp(drawRadius / 165, 0.4, 0.92);
     slot.tipBaseScale = tipBaseScale;
     slot.tipFlareA.visible = true;
-    slot.tipFlareA.tint = 0xfff5cc;
+    slot.tipFlareA.tint = 0xfff9e2;
     slot.tipFlareA.position.set(
       Math.cos(leadTipAngle) * drawRadius,
       Math.sin(leadTipAngle) * drawRadius,
@@ -1138,23 +1216,35 @@ export class VfxEngine {
     slot.tipFlareA.rotation = randRange(0, Math.PI * 0.5);
     slot.tipFlareA.alpha = 1;
 
+    // Secondary sparkling pinpoint star glints dancing along the blade sweep arc
+    const glintAngleA = halfArc * 0.3;
+    slot.arcGlintA.visible = true;
+    slot.arcGlintA.tint = 0xffffff;
+    slot.arcGlintA.position.set(
+      Math.cos(glintAngleA) * (drawRadius * 0.985),
+      Math.sin(glintAngleA) * (drawRadius * 0.985),
+    );
+    slot.arcGlintA.scale.set(tipBaseScale * 0.62);
+    slot.arcGlintA.rotation = randRange(0, Math.PI * 0.5);
+    slot.arcGlintA.alpha = 0.92;
+
     if (isDouble) {
       slot.outerBloomB.visible = this.budget.enableSecondaryGlow;
       if (this.budget.enableSecondaryGlow) {
         slot.outerBloomB.tint = outerAuraCol;
-        slot.outerBloomB.scale.set(bloomScale * 1.15);
-        slot.outerBloomB.rotation = Math.PI - 0.06;
-        slot.outerBloomB.alpha = 0.44;
+        slot.outerBloomB.scale.set(bloomScale * 1.24);
+        slot.outerBloomB.rotation = Math.PI - 0.05;
+        slot.outerBloomB.alpha = 0.34;
       }
 
       slot.bloomB.visible = true;
       slot.bloomB.tint = color;
-      slot.bloomB.scale.set(bloomScale);
+      slot.bloomB.scale.set(bloomScale * 1.04);
       slot.bloomB.rotation = Math.PI;
-      slot.bloomB.alpha = this.budget.enableSecondaryGlow ? 0.68 : 0.42;
+      slot.bloomB.alpha = this.budget.enableSecondaryGlow ? 0.54 : 0.36;
 
       slot.tipFlareB.visible = true;
-      slot.tipFlareB.tint = 0xfff5cc;
+      slot.tipFlareB.tint = 0xfff9e2;
       slot.tipFlareB.position.set(
         Math.cos(Math.PI + leadTipAngle) * drawRadius,
         Math.sin(Math.PI + leadTipAngle) * drawRadius,
@@ -1162,10 +1252,36 @@ export class VfxEngine {
       slot.tipFlareB.scale.set(tipBaseScale);
       slot.tipFlareB.rotation = randRange(0, Math.PI * 0.5);
       slot.tipFlareB.alpha = 1;
+
+      slot.arcGlintB.visible = true;
+      slot.arcGlintB.tint = 0xffffff;
+      slot.arcGlintB.position.set(
+        Math.cos(Math.PI + glintAngleA) * (drawRadius * 0.985),
+        Math.sin(Math.PI + glintAngleA) * (drawRadius * 0.985),
+      );
+      slot.arcGlintB.scale.set(tipBaseScale * 0.62);
+      slot.arcGlintB.rotation = randRange(0, Math.PI * 0.5);
+      slot.arcGlintB.alpha = 0.92;
     } else {
       slot.outerBloomB.visible = false;
       slot.bloomB.visible = false;
       slot.tipFlareB.visible = false;
+
+      // Trailing mid-wake jewel sparkle glint on single slash arcs
+      if (this.budget.enableSecondaryGlow) {
+        const glintAngleB = -halfArc * 0.28;
+        slot.arcGlintB.visible = true;
+        slot.arcGlintB.tint = hotMidCol;
+        slot.arcGlintB.position.set(
+          Math.cos(glintAngleB) * (drawRadius * 0.93),
+          Math.sin(glintAngleB) * (drawRadius * 0.93),
+        );
+        slot.arcGlintB.scale.set(tipBaseScale * 0.52);
+        slot.arcGlintB.rotation = randRange(0, Math.PI * 0.5);
+        slot.arcGlintB.alpha = 0.82;
+      } else {
+        slot.arcGlintB.visible = false;
+      }
     }
 
     slot.container.position.set(x, y);
@@ -1178,12 +1294,12 @@ export class VfxEngine {
     slot.container.alpha = 1;
     slot.container.visible = true;
     slot.age = 0;
-    slot.lifetime = isDouble ? 0.27 : 0.23;
+    slot.lifetime = isDouble ? 0.28 : 0.24;
 
-    // Emit directional glowing ember + blade-spark showers spraying along the slash rim
+    // Emit sparkling pinpoint star glints + gossamer embers & fine blade sparks along the swing arc
     const sparkCount = Math.max(
-      3,
-      Math.round((isDouble ? 12 : 8) * this.budget.particleSpawnScale),
+      4,
+      Math.round((isDouble ? 14 : 10) * this.budget.particleSpawnScale),
     );
     const emitHalfArc = Math.min(arcRad * 0.5, Math.PI);
     for (let i = 0; i < sparkCount; i++) {
@@ -1192,34 +1308,43 @@ export class VfxEngine {
         angleRad -
         emitHalfArc +
         t * emitHalfArc * 2 +
-        randRange(-0.14, 0.14) +
+        randRange(-0.12, 0.12) +
         (isDouble && i % 2 === 1 ? Math.PI : 0);
-      const r = drawRadius * randRange(0.76, 1.07);
+      const r = drawRadius * randRange(0.78, 1.06);
       const px = x + Math.cos(a) * r;
       const py = y + Math.sin(a) * r;
       const tangent = a + Math.PI * 0.5;
-      const spd = randRange(95, 240);
       const kindMod = i % 4;
-      const tex =
-        kindMod === 0 ? this.atlas.star : kindMod === 1 ? this.atlas.ember : this.atlas.spark;
-      const pColor = kindMod === 0 ? 0xfff8d6 : kindMod === 1 ? hotMidCol : color;
+      const isStarGlint = kindMod === 0 || kindMod === 2;
+      const isEmber = kindMod === 1;
+      const spd = isStarGlint ? randRange(42, 128) : randRange(105, 240);
+      const tex = isStarGlint ? this.atlas.star : isEmber ? this.atlas.ember : this.atlas.spark;
+      const pColor =
+        kindMod === 0
+          ? 0xffffff
+          : kindMod === 2
+            ? 0xfff5cc
+            : isEmber
+              ? hotMidCol
+              : color;
 
       this.emitParticle({
         texture: tex,
         x: px,
         y: py,
-        vx: Math.cos(tangent) * spd + Math.cos(a) * 68,
-        vy: Math.sin(tangent) * spd + Math.sin(a) * 68,
+        vx: Math.cos(tangent) * spd + Math.cos(a) * (isStarGlint ? 36 : 68),
+        vy: Math.sin(tangent) * spd + Math.sin(a) * (isStarGlint ? 36 : 68),
         color: pColor,
-        lifetime: randRange(0.18, 0.36),
-        startScaleX: kindMod === 0 ? 0.3 : kindMod === 1 ? 0.36 : 0.48,
-        startScaleY: kindMod === 0 ? 0.3 : kindMod === 1 ? 0.26 : 0.22,
-        endScaleX: 0.04,
-        endScaleY: 0.04,
-        startAlpha: 0.98,
-        drag: kindMod === 1 ? 4.2 : 5.6,
-        rotationSpeed: kindMod === 0 ? 5.5 : 0,
-        orientToVelocity: kindMod !== 0,
+        lifetime: isStarGlint ? randRange(0.22, 0.4) : randRange(0.18, 0.34),
+        startScaleX: kindMod === 0 ? 0.32 : kindMod === 2 ? 0.22 : isEmber ? 0.34 : 0.44,
+        startScaleY: kindMod === 0 ? 0.32 : kindMod === 2 ? 0.22 : isEmber ? 0.24 : 0.19,
+        endScaleX: 0.03,
+        endScaleY: 0.03,
+        startAlpha: isStarGlint ? 0.96 : 0.92,
+        drag: isStarGlint ? 4.8 : isEmber ? 4.2 : 5.6,
+        rotation: isStarGlint ? randRange(0, Math.PI * 0.5) : undefined,
+        rotationSpeed: isStarGlint ? (kindMod === 0 ? 6.2 : -5.4) : 0,
+        orientToVelocity: !isStarGlint,
       });
     }
   }
@@ -3062,7 +3187,7 @@ export class VfxEngine {
       return true;
     });
 
-    // 2. Update multi-layered slash arcs & leading tip flares
+    // 2. Update multi-layered W3 optical-bloom slash arcs, leading tip flares & sparkling arc glints
     this.slashPool.updateActive((s) => {
       s.age += step;
       if (s.age >= s.lifetime) return false;
@@ -3071,14 +3196,25 @@ export class VfxEngine {
       s.container.rotation = s.baseAngle + s.spinSpeed * (s.age - 0.04);
       const sc = s.startScale + (s.endScale - s.startScale) * ease;
       s.container.scale.set(sc);
-      s.container.alpha = t < 0.22 ? 1 : Math.max(0, 1 - (t - 0.22) / 0.78);
+      const fadeNorm = t < 0.16 ? 0 : (t - 0.16) / 0.84;
+      s.container.alpha = Math.max(0, Math.pow(1 - fadeNorm, 1.45));
 
-      const tipPulse = s.tipBaseScale * (1.28 - t * 0.92);
+      const tipPulse = s.tipBaseScale * (1.24 - t * 0.88);
       s.tipFlareA.scale.set(Math.max(0.08, tipPulse));
       s.tipFlareA.rotation += step * 8.5;
       if (s.tipFlareB.visible) {
         s.tipFlareB.scale.set(Math.max(0.08, tipPulse));
         s.tipFlareB.rotation -= step * 8.5;
+      }
+      if (s.arcGlintA.visible) {
+        const twinkleA = 0.55 + 0.45 * Math.sin(t * Math.PI * 1.6 + 0.5);
+        s.arcGlintA.scale.set(Math.max(0.06, s.tipBaseScale * 0.68 * twinkleA * (1 - t * 0.5)));
+        s.arcGlintA.rotation += step * 7.2;
+      }
+      if (s.arcGlintB.visible) {
+        const twinkleB = 0.5 + 0.5 * Math.sin(t * Math.PI * 1.8 + 1.4);
+        s.arcGlintB.scale.set(Math.max(0.05, s.tipBaseScale * 0.58 * twinkleB * (1 - t * 0.45)));
+        s.arcGlintB.rotation -= step * 6.8;
       }
       return true;
     });

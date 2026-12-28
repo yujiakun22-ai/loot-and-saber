@@ -10,7 +10,7 @@ import {
   RARITY_CONFIG,
   SLOT_LABELS,
 } from '../config/constants';
-import { getSetTierSummaries } from '../loot';
+import { DARKGOLD_SET_TEMPLATES, getSetTierSummaries } from '../loot';
 import type {
   DarkGoldSetId,
   DifficultyId,
@@ -24,7 +24,6 @@ import type {
 import { formatCompactNumber, hexToCss } from '../utils/math';
 import {
   GildedButton,
-  GildedCornerOrnament,
   GildedDivider,
   GildedIcon,
   GildedPanel,
@@ -32,6 +31,7 @@ import {
 } from './gildedChrome';
 import { ItemTooltip } from './ItemTooltip';
 import {
+  I3RarityCornerFrame,
   ItemIconSvg,
   getRarityCardStyle,
   itemToIconProps,
@@ -780,7 +780,7 @@ export const TownModals: React.FC<TownModalsProps> = React.memo(
                       >
                         <div className="flex items-center gap-2.5">
                           <div
-                            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border bg-[#120d0a] ${
+                            className={`relative flex h-13 w-13 shrink-0 items-center justify-center rounded-xl border bg-[#120d0a] ${
                               item?.rarity === 'darkgold' ? 'darkgold-glow' : ''
                             }`}
                             style={
@@ -790,13 +790,18 @@ export const TownModals: React.FC<TownModalsProps> = React.memo(
                             }
                           >
                             {item ? (
-                              <ItemIconSvg {...itemToIconProps(item)} className="h-8 w-8" />
+                              <>
+                                <I3RarityCornerFrame rarity={item.rarity} size="xs" />
+                                <ItemIconSvg
+                                  {...itemToIconProps(item)}
+                                  className="relative z-10 h-11 w-11"
+                                />
+                              </>
                             ) : (
                               <ItemIconSvg
                                 slot={slot}
-                                primaryColor={0x5c4936}
-                                secondaryColor={0x8a6f4d}
-                                className="h-7 w-7 opacity-60"
+                                isEmpty
+                                className="relative z-10 h-9 w-9 opacity-75"
                               />
                             )}
                           </div>
@@ -1101,12 +1106,20 @@ export const TownModals: React.FC<TownModalsProps> = React.memo(
                                 }}
                               />
                             )}
-                            {item.rarity === 'darkgold' && (
-                              <GildedCornerOrnament size="sm" tone="darkgold" />
-                            )}
+                            <I3RarityCornerFrame rarity={item.rarity} size="md" />
 
-                            <div className="relative z-10 flex h-12 w-12 items-center justify-center rounded-lg border border-[#f7de9a]/25 bg-[#120d0a]/85 shadow-[inset_0_2px_6px_rgba(0,0,0,0.85)]">
-                              <ItemIconSvg {...itemToIconProps(item)} className="h-9 w-9" />
+                            <div
+                              className="relative z-10 flex h-14 w-14 items-center justify-center rounded-xl border bg-[#120d0a]/90 shadow-[inset_0_2px_8px_rgba(0,0,0,0.88)]"
+                              style={{
+                                borderColor:
+                                  item.rarity === 'darkgold' ? '#eab342' : `${cfg.colorHex}88`,
+                              }}
+                            >
+                              <I3RarityCornerFrame rarity={item.rarity} size="xs" />
+                              <ItemIconSvg
+                                {...itemToIconProps(item)}
+                                className="relative z-10 h-12 w-12"
+                              />
                             </div>
 
                             <div
@@ -1295,7 +1308,7 @@ export const TownModals: React.FC<TownModalsProps> = React.memo(
                   </GildedPanel>
 
                   {/* Craftable Slot Forge Tiles */}
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     {altarMeta.slots.map((slot) => {
                       const owned = isSetSlotOwned(selectedAltarSet, slot);
                       const bagMatch =
@@ -1307,45 +1320,59 @@ export const TownModals: React.FC<TownModalsProps> = React.memo(
                       const canAfford =
                         snapshot.darkGoldShards >= altarCost.shards &&
                         snapshot.gold >= altarCost.gold;
+                      const pieceTpl = DARKGOLD_SET_TEMPLATES.find(
+                        (tpl) => tpl.setId === selectedAltarSet && tpl.slot === slot,
+                      );
                       return (
                         <div
                           key={slot}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-[#b47c2e]/55 bg-[linear-gradient(155deg,rgba(46,24,14,0.86)_0%,rgba(17,12,10,0.96)_100%)] p-2.5 shadow-[inset_0_1px_0_rgba(247,222,154,0.18)]"
+                          className="flex items-center justify-between gap-2.5 rounded-xl border border-[#b47c2e]/55 bg-[linear-gradient(155deg,rgba(46,24,14,0.86)_0%,rgba(17,12,10,0.96)_100%)] p-2.5 shadow-[inset_0_1px_0_rgba(247,222,154,0.18)]"
                         >
-                          <div className="flex min-w-0 items-center gap-2">
-                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-amber-500/65 bg-amber-950/55 shadow-[inset_0_0_8px_rgba(124,45,18,0.75)]">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <div
+                              className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border"
+                              style={getRarityCardStyle('darkgold')}
+                            >
+                              <I3RarityCornerFrame rarity="darkgold" size="xs" />
                               <ItemIconSvg
                                 slot={slot}
-                                primaryColor={altarMeta.themeColor}
-                                secondaryColor={altarMeta.accentColor}
-                                glowColor={altarMeta.themeColor}
-                                glowIntensity={1.2}
-                                className="h-7 w-7"
+                                weaponArchetype={pieceTpl?.weaponArchetype}
+                                modelId={pieceTpl?.visual.modelId}
+                                motif={pieceTpl?.visual.motif}
+                                rarity="darkgold"
+                                setId={selectedAltarSet}
+                                primaryColor={pieceTpl?.visual.primaryColor ?? altarMeta.themeColor}
+                                secondaryColor={
+                                  pieceTpl?.visual.secondaryColor ?? altarMeta.accentColor
+                                }
+                                glowColor={pieceTpl?.visual.glowColor ?? altarMeta.themeColor}
+                                glowIntensity={pieceTpl?.visual.glowIntensity ?? 1.45}
+                                className="relative z-10 h-11 w-11"
                               />
                             </div>
                             <div className="min-w-0">
-                              <div className="truncate text-xs font-extrabold text-[#fde68a]">
+                              <div className="whitespace-nowrap text-xs font-extrabold text-[#fde68a]">
                                 {SLOT_LABELS[slot]}
                               </div>
-                              <div className="text-[10px]">
+                              <div className="mt-0.5 text-[10.5px] whitespace-nowrap">
                                 {owned === 'equipped' ? (
-                                  <span className="inline-flex items-center gap-0.5 font-bold text-emerald-400">
+                                  <span className="inline-flex items-center gap-0.5 whitespace-nowrap font-bold text-emerald-400">
                                     <GildedIcon name="check" className="h-2.5 w-2.5" />
                                     <span>已穿戴</span>
                                   </span>
                                 ) : owned === 'bag' ? (
-                                  <span className="inline-flex items-center gap-0.5 font-bold text-sky-300">
+                                  <span className="inline-flex items-center gap-0.5 whitespace-nowrap font-bold text-sky-300">
                                     <GildedIcon name="sparkles" className="h-2.5 w-2.5" />
                                     <span>背包已拥有</span>
                                   </span>
                                 ) : (
-                                  <span className="text-[#87745d]">尚未收集</span>
+                                  <span className="whitespace-nowrap text-[#87745d]">尚未收集</span>
                                 )}
                               </div>
                             </div>
                           </div>
 
-                          <div className="flex shrink-0 items-center gap-1">
+                          <div className="flex shrink-0 items-center gap-1.5">
                             {bagMatch && (
                               <GildedButton
                                 variant="emerald"

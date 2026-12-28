@@ -18,7 +18,13 @@ import {
   GildedPanel,
   type GildedIconName,
 } from './gildedChrome';
-import { ItemIconSvg, ROOM_TYPE_LABELS, itemToIconProps } from './itemVisuals';
+import {
+  I3RarityCornerFrame,
+  ItemIconSvg,
+  ROOM_TYPE_LABELS,
+  getRarityCardStyle,
+  itemToIconProps,
+} from './itemVisuals';
 
 export interface NearbyTownStation {
   tab: TownModalTab;
@@ -1198,12 +1204,14 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
               }}
             >
               <div
-                className="gilded-inset flex h-10 w-10 items-center justify-center rounded-lg border"
-                style={{
-                  borderColor: `${RARITY_CONFIG[bestUpgrade.item.rarity].colorHex}aa`,
-                }}
+                className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border"
+                style={getRarityCardStyle(bestUpgrade.item.rarity)}
               >
-                <ItemIconSvg {...itemToIconProps(bestUpgrade.item)} className="h-7 w-7" />
+                <I3RarityCornerFrame rarity={bestUpgrade.item.rarity} size="xs" />
+                <ItemIconSvg
+                  {...itemToIconProps(bestUpgrade.item)}
+                  className="relative z-10 h-10 w-10"
+                />
               </div>
 
               <div className="min-w-[132px] max-w-[205px]">

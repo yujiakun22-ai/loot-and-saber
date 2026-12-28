@@ -4,6 +4,8 @@ export {
   type GlowTextureAtlas,
 } from './GlowTextures';
 
+export { destroyJeweledRelicTextures } from './JeweledRelicTextures';
+
 export { PaperDoll, renderPaperDollPortrait } from './PaperDoll';
 
 export { DragonPetRenderer } from './DragonPetRenderer';
