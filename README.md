@@ -1,5 +1,7 @@
 # 《龙窟光刃：跨界打宝录》（Dragon Lair: Lightsaber）
 
+🎮 **在线立即体验（GitHub Pages）**：[https://yujiakun22-ai.github.io/loot-and-saber/](https://yujiakun22-ai.github.io/loot-and-saber/)
+
 > 一款打开网页即可割草刷宝的 **HTML5 / Web 单机俯视角 ARPG**（`Vite` + `TypeScript` + `PixiJS v8` + `React` + `Tailwind CSS`）。核心围绕「**6 槽 Q 版实时纸娃娃换装** + **7 阶冲天光柱爆装与跨界暗金史诗套装** + **自动/手动无缝割草与一键觉醒清屏**」打造高密度刷宝爽感闭环。
 
 ## 核心玩法亮点
@@ -48,6 +50,8 @@ npm run rebuild   # 全量清理重建并生成静态发布产物
 
 > **Windows PowerShell 提示**：在 Windows PowerShell 环境中请使用 `npm.cmd`（例如 `npm.cmd install`、`npm.cmd run dev`、`npm.cmd run typecheck`、`npm.cmd run build`、`npm.cmd run rebuild`）。
 
-## GitHub Pages 自动部署
+## 在线体验与自动构建
 
-仓库已内置 [.github/workflows/deploy-pages.yml](./.github/workflows/deploy-pages.yml) 工作流：推送至 `main` 分支（或手动触发 `workflow_dispatch`）后会自动执行 `npm ci`、`npm run build`、生成 SPA `404.html` 回退页并部署 `dist/` 至 GitHub Pages。
+- **GitHub Pages 在线体验地址**：[https://yujiakun22-ai.github.io/loot-and-saber/](https://yujiakun22-ai.github.io/loot-and-saber/)
+- **仓库主页**：[https://github.com/yujiakun22-ai/loot-and-saber](https://github.com/yujiakun22-ai/loot-and-saber)
+- 仓库已内置 [.github/workflows/deploy-pages.yml](./.github/workflows/deploy-pages.yml) 工作流：推送至 `main` 分支（或手动触发 `workflow_dispatch`）后会自动执行 `npm ci`、`npm run build`、生成 SPA `404.html` 回退页并部署 `dist/` 至 GitHub Pages。
