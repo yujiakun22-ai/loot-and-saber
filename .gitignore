@@ -1,5 +1,29 @@
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.tsbuildinfo
+/.idea/
+/.vscode/
+
+# Node / Build / Local Caches (all kept on D drive)
 node_modules/
 dist/
+dist-ssr/
 .vite/
-*.log
-.DS_Store
+coverage/
+/.npm-cache/
+/data/
+.env
+.env.local
+*.local
+
+# Local private ops, deployment scripts, release packages & credentials (NEVER commit!)
+/agent.md
+/.handoff/
+/remote/
+/deploy/
+/scripts/deploy_*.mjs
+/start_*.cmd
+/docs/friend-playtest-guide.md
