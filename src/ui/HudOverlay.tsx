@@ -583,20 +583,37 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
             >
               {dodgePct > 0 && (
                 <div
-                  className="absolute inset-x-0 bottom-0 bg-slate-950/75"
+                  className="absolute inset-x-0 bottom-0 bg-sky-500/20"
                   style={{ height: `${dodgePct}%` }}
                 />
               )}
-              <span className="relative z-10 text-[10px] font-bold text-sky-300">
+              <span
+                className={`relative z-10 text-[10px] font-bold text-sky-300 transition-opacity ${
+                  skills.dodgeCooldown > 0.05 ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
                 Shift / 右键
               </span>
-              <span className="relative z-10 text-xs font-extrabold text-white">
+              <span
+                className={`relative z-10 text-xs font-extrabold text-white transition-opacity ${
+                  skills.dodgeCooldown > 0.05 ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
                 疾风闪避
               </span>
               {skills.dodgeCooldown > 0.05 && (
-                <span className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/65 font-mono text-sm font-black text-sky-200">
-                  {skills.dodgeCooldown.toFixed(1)}s
-                </span>
+                <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-950/92">
+                  <div
+                    className="pointer-events-none absolute inset-x-0 bottom-0 bg-sky-400/20"
+                    style={{ height: `${dodgePct}%` }}
+                  />
+                  <span className="relative z-10 text-[9.5px] font-semibold text-sky-400/85">
+                    疾风闪避
+                  </span>
+                  <span className="relative z-10 font-mono text-sm leading-tight font-black text-sky-100">
+                    {skills.dodgeCooldown.toFixed(1)}s
+                  </span>
+                </div>
               )}
             </button>
 
@@ -609,11 +626,15 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
             >
               {qPct > 0 && (
                 <div
-                  className="absolute inset-x-0 bottom-0 bg-slate-950/75"
+                  className="absolute inset-x-0 bottom-0 bg-cyan-500/20"
                   style={{ height: `${qPct}%` }}
                 />
               )}
-              <div className="relative z-10 flex items-center gap-1 text-[10px] font-bold text-cyan-300">
+              <div
+                className={`relative z-10 flex items-center gap-1 text-[10px] font-bold text-cyan-300 transition-opacity ${
+                  skills.weaponSkillCooldown > 0.05 ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
                 <span>Q 武器战技</span>
                 {snapshot.autoSkillQEnabled && (
                   <span className="rounded bg-cyan-500/25 px-1 text-[9px] text-cyan-200">
@@ -621,13 +642,26 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
                   </span>
                 )}
               </div>
-              <span className="relative z-10 max-w-full truncate text-xs font-extrabold text-white">
+              <span
+                className={`relative z-10 max-w-full truncate text-xs font-extrabold text-white transition-opacity ${
+                  skills.weaponSkillCooldown > 0.05 ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
                 {skills.weaponSkillName}
               </span>
               {skills.weaponSkillCooldown > 0.05 && (
-                <span className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/65 font-mono text-sm font-black text-cyan-200">
-                  {skills.weaponSkillCooldown.toFixed(1)}s
-                </span>
+                <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-950/92 px-1">
+                  <div
+                    className="pointer-events-none absolute inset-x-0 bottom-0 bg-cyan-400/20"
+                    style={{ height: `${qPct}%` }}
+                  />
+                  <span className="relative z-10 max-w-full truncate text-[9.5px] font-semibold text-cyan-400/85">
+                    {skills.weaponSkillName}
+                  </span>
+                  <span className="relative z-10 font-mono text-sm leading-tight font-black text-cyan-100">
+                    {skills.weaponSkillCooldown.toFixed(1)}s
+                  </span>
+                </div>
               )}
             </button>
 

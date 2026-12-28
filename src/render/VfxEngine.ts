@@ -133,7 +133,6 @@ const DEFAULT_BUDGET: VfxBudget = {
 const MAX_LIGHTNING_BOLTS = 32;
 const MAX_METEORS = 24;
 const MAX_ORBIT_SWORD_NODES = 16;
-const CRESCENT_PTS_SCRATCH: number[] = [];
 const LIGHTNING_PTS_SCRATCH: number[] = [];
 
 function drawCrescentIntoGraphics(
@@ -144,6 +143,7 @@ function drawCrescentIntoGraphics(
   color: number,
   isDouble: boolean,
   secondaryGlow: boolean,
+  offsetX = 0,
 ): void {
   g.clear();
   const bladeCount = isDouble ? 2 : 1;
@@ -157,24 +157,26 @@ function drawCrescentIntoGraphics(
     const layers: Array<{ outerPad: number; innerThickness: number; fill: number; alpha: number }> =
       secondaryGlow
         ? [
-            { outerPad: width * 0.25, innerThickness: width * 1.55, fill: color, alpha: 0.26 },
-            { outerPad: width * 0.06, innerThickness: width * 0.96, fill: color, alpha: 0.84 },
-            { outerPad: 0, innerThickness: Math.max(3, width * 0.34), fill: 0xffffff, alpha: 0.98 },
+            { outerPad: width * 0.3, innerThickness: width * 1.65, fill: color, alpha: 0.34 },
+            { outerPad: width * 0.08, innerThickness: width * 1.0, fill: color, alpha: 0.88 },
+            { outerPad: 0, innerThickness: Math.max(3, width * 0.32), fill: 0xffffff, alpha: 0.98 },
           ]
         : [
-            { outerPad: width * 0.08, innerThickness: width * 1.0, fill: color, alpha: 0.82 },
-            { outerPad: 0, innerThickness: Math.max(3, width * 0.32), fill: 0xffffff, alpha: 0.96 },
+            { outerPad: width * 0.08, innerThickness: width * 1.0, fill: color, alpha: 0.84 },
+            { outerPad: 0, innerThickness: Math.max(3, width * 0.3), fill: 0xffffff, alpha: 0.96 },
           ];
 
     for (const layer of layers) {
       const outerR = radius + layer.outerPad;
-      CRESCENT_PTS_SCRATCH.length = 0;
 
-      // Outer leading curve
+      // Build path directly with moveTo/lineTo (zero-GC, immune to PixiJS v8 Polygon array reference aliasing)
       for (let i = 0; i <= segments; i++) {
         const t = i / segments;
         const a = angleOffset - halfArc + t * halfArc * 2;
-        CRESCENT_PTS_SCRATCH.push(Math.cos(a) * outerR, Math.sin(a) * outerR);
+        const px = offsetX + Math.cos(a) * outerR;
+        const py = Math.sin(a) * outerR;
+        if (i === 0) g.moveTo(px, py);
+        else g.lineTo(px, py);
       }
 
       // Tapered inner trailing curve (thicker toward leading tip for dynamic sweep feel)
@@ -185,10 +187,10 @@ function drawCrescentIntoGraphics(
         const leadBias = 0.62 + 0.38 * t;
         const localThick = layer.innerThickness * Math.pow(belly, 0.58) * leadBias;
         const r = Math.max(8, outerR - localThick);
-        CRESCENT_PTS_SCRATCH.push(Math.cos(a) * r, Math.sin(a) * r);
+        g.lineTo(offsetX + Math.cos(a) * r, Math.sin(a) * r);
       }
 
-      g.poly(CRESCENT_PTS_SCRATCH).fill({ color: layer.fill, alpha: layer.alpha });
+      g.closePath().fill({ color: layer.fill, alpha: layer.alpha });
     }
   }
 }
@@ -205,7 +207,8 @@ function drawProjectileShape(
   switch (style) {
     case 'wave': {
       const arcR = r * 2.05;
-      drawCrescentIntoGraphics(g, arcR, 1.85, Math.max(10, r * 0.72), color, false, true);
+      // Center crescent belly directly over projectile hitbox (0, 0) so glow hugs the wave
+      drawCrescentIntoGraphics(g, arcR, 1.85, Math.max(10, r * 0.72), color, false, true, -arcR * 0.78);
       break;
     }
     case 'fireball': {
@@ -1193,9 +1196,16 @@ export class VfxEngine {
     if (node.lastStyle !== style || node.lastColor !== color || node.lastRadius !== radius) {
       drawProjectileShape(node.shape, style, color, radius);
       node.glow.tint = color;
-      const glowScale =
-        style === 'wave' ? (radius * 3.0) / 96 : style === 'fireball' ? (radius * 2.8) / 80 : (radius * 2.2) / 96;
-      node.glow.scale.set(glowScale);
+      if (style === 'wave') {
+        const glowScale = (radius * 2.9) / 96;
+        node.glow.position.set(radius * 0.14, 0);
+        node.glow.scale.set(glowScale * 0.68, glowScale * 1.32);
+      } else {
+        const glowScale =
+          style === 'fireball' ? (radius * 2.8) / 80 : (radius * 2.2) / 96;
+        node.glow.position.set(0, 0);
+        node.glow.scale.set(glowScale);
+      }
       node.glow.alpha = this.budget.enableSecondaryGlow ? 0.65 : 0.35;
       node.lastStyle = style;
       node.lastColor = color;

@@ -2773,10 +2773,26 @@ export class CombatSimulation {
         }
       }
 
-      // Let high-rarity beams shine for 0.65s before vacuuming so the player savors the light pillars!
-      const minDisplaySec =
-        drop.kind === 'item' && RARITY_RANK[drop.rarity] >= 4 ? 0.72 : 0.32;
-      if (drop.age < minDisplaySec) continue;
+      // Ensure every item arcs, lands, and shines its rarity light pillar on the floor before auto-vacuum!
+      let minDisplaySec = 0.42;
+      if (drop.kind === 'item') {
+        const rank = RARITY_RANK[drop.rarity];
+        if (rank >= RARITY_RANK.orange) {
+          minDisplaySec = 1.85;
+        } else if (rank >= RARITY_RANK.purple) {
+          minDisplaySec = 1.45;
+        } else {
+          minDisplaySec = 1.1;
+        }
+      } else if (drop.kind === 'darkgold_shard') {
+        minDisplaySec = 1.25;
+      }
+      if (
+        (drop.kind === 'item' && !drop.landed && drop.age < 1.35) ||
+        drop.age < minDisplaySec
+      ) {
+        continue;
+      }
 
       const d2Player = distSq(drop.x, drop.y, this.playerX, this.playerY);
       const d2Pet = distSq(drop.x, drop.y, this.dragonPet.x, this.dragonPet.y);
