@@ -5,10 +5,10 @@ import {
   SLOT_LABELS,
   WEAPON_ARCHETYPE_META,
 } from '../config/constants';
+import { getSetTierSummaries } from '../loot';
 import type { ActiveSetBonus, ItemInstance } from '../types';
 import { formatCompactNumber } from '../utils/math';
 import {
-  DARKGOLD_SET_TIER_LINES,
   ItemIconSvg,
   TRIGGER_AFFIX_DESCRIPTIONS,
   itemToIconProps,
@@ -66,7 +66,9 @@ export const ItemTooltip: React.FC<ItemTooltipProps> = React.memo(
       ? activeSets.find((s) => s.setId === item.setId)
       : undefined;
     const setCount = activeSetEntry?.equippedCount ?? 0;
-    const setTierLines = item.setId ? DARKGOLD_SET_TIER_LINES[item.setId] : null;
+    const setTierLines = item.setId
+      ? getSetTierSummaries(item.setId, setCount)
+      : null;
     const weaponMeta = item.weaponArchetype
       ? WEAPON_ARCHETYPE_META[item.weaponArchetype]
       : null;
@@ -284,20 +286,19 @@ export const ItemTooltip: React.FC<ItemTooltipProps> = React.memo(
                 觉醒大招：{setMeta.awakeningName}
               </div>
               <div className="mt-1.5 space-y-1">
-                {setTierLines.map((tier) => {
-                  const unlocked = setCount >= tier.pieces;
-                  return (
-                    <div
-                      key={tier.pieces}
-                      className={`text-[10.5px] leading-tight ${
-                        unlocked ? 'font-semibold text-amber-200' : 'text-slate-500'
-                      }`}
-                    >
-                      <span className="mr-1 font-mono">({tier.pieces}件)</span>
-                      <span>{tier.summary}</span>
-                    </div>
-                  );
-                })}
+                {setTierLines.map((tier) => (
+                  <div
+                    key={tier.pieces}
+                    className={`flex items-start gap-1 text-[10.5px] leading-tight ${
+                      tier.unlocked ? 'font-semibold text-amber-200' : 'text-slate-500'
+                    }`}
+                  >
+                    <span className="shrink-0 font-mono">
+                      {tier.unlocked ? '✓' : '○'} ({tier.pieces}件)
+                    </span>
+                    <span>{tier.description}</span>
+                  </div>
+                ))}
               </div>
             </div>
           )}

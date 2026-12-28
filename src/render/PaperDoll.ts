@@ -430,8 +430,10 @@ export class PaperDoll {
   private readonly weaponGlowA: Sprite;
   private readonly weaponGlowB: Sprite;
 
-  // Layer 7 nodes (Additive VFX: Ambient sparks, Orbiting necklace motes, Set 6pc aura, Awakening)
+  // Layer 7 nodes (Additive VFX: Ambient sparks, Orbiting necklace motes, Set evolution auras, Awakening)
+  private readonly setBackSpiritGfx = new Graphics();
   private readonly setAuraGfx = new Graphics();
+  private readonly setBitSprites: Sprite[] = [];
   private readonly awakeningHalo: Sprite;
   private readonly awakeningStar: Sprite;
   private readonly ambientMotes: AmbientMote[] = [];
@@ -505,7 +507,10 @@ export class PaperDoll {
     this.wingLeftPivot.addChild(this.wingLeftGfx);
     this.wingRightPivot.addChild(this.wingRightGfx);
     this.wingCenterPivot.addChild(this.wingCenterGfx);
+    this.setBackSpiritGfx.blendMode = 'add';
+    this.setBackSpiritGfx.visible = false;
     this.layer1Wings.addChild(
+      this.setBackSpiritGfx,
       this.wingGlowSprite,
       this.wingCenterPivot,
       this.wingLeftPivot,
@@ -596,6 +601,16 @@ export class PaperDoll {
     this.awakeningStar.visible = false;
 
     this.layer7Vfx.addChild(this.awakeningHalo, this.awakeningStar, this.setAuraGfx);
+
+    // 4 orbiting set laser bits / greed gems (Astral 5pc+ / Greed 3pc)
+    for (let i = 0; i < 4; i++) {
+      const bit = new Sprite(atlas.spark);
+      bit.anchor.set(0.5);
+      bit.blendMode = 'add';
+      bit.visible = false;
+      this.layer7Vfx.addChild(bit);
+      this.setBitSprites.push(bit);
+    }
 
     for (let i = 0; i < AMBIENT_MOTE_COUNT; i++) {
       const sprite = new Sprite(i % 2 === 0 ? atlas.star : atlas.softGlow);
@@ -735,8 +750,12 @@ export class PaperDoll {
       this.wingCenterPivot.rotation = Math.sin(elapsedSec * 4.6) * (isMoving ? 0.14 : 0.05) + (isMoving ? 0.16 : 0);
       this.wingCenterPivot.scale.y = 1 + (isMoving ? 0.08 : 0);
     } else {
+      const wingExpand =
+        v.dominantSetId === 'dragon_sovereign' && v.dominantSetCount >= 4 ? 1.18 : 1.0;
       this.wingCenterPivot.rotation = 0;
-      this.wingCenterPivot.scale.y = 1;
+      this.wingCenterPivot.scale.set(1);
+      this.wingLeftPivot.scale.set(wingExpand);
+      this.wingRightPivot.scale.set(wingExpand);
       this.wingLeftPivot.rotation = -0.1 + flap;
       this.wingRightPivot.rotation = 0.1 - flap;
     }
@@ -766,9 +785,15 @@ export class PaperDoll {
       this.armorCoreGlow.alpha = awakeningActive ? 0.85 : pulse * 0.62;
     }
 
-    // 6. Main Weapon swing interpolation + blade growth scale
+    // 6. Main Weapon swing interpolation + blade growth scale (Astral Saber 6pc extends double-saber!)
     this.currentBladeScale = damp(this.currentBladeScale, this.targetBladeScale, 8, step);
-    const totalBladeScale = this.currentBladeScale * v.weaponLengthScale;
+    const setBladeBonus =
+      v.dominantSetId === 'astral_saber' && v.dominantSetCount >= 6
+        ? 1.24
+        : v.dominantSetId === 'dragon_sovereign' && v.dominantSetCount >= 6
+          ? 1.14
+          : 1.0;
+    const totalBladeScale = this.currentBladeScale * v.weaponLengthScale * setBladeBonus;
     this.weaponPivot.scale.set(totalBladeScale);
     this.weaponPivot.x = 13;
     this.weaponPivot.y = -22 + bodyLift;
@@ -870,17 +895,59 @@ export class PaperDoll {
       s.rotation = elapsedSec * 4;
     }
 
-    // Set 6pc ultimate persistent aura animation
+    // Back spirit silhouette (Dragon Sovereign 6pc roaring spirit / Celestial Lotus 5pc+ rotating sword wheel)
+    if (this.setBackSpiritGfx.visible) {
+      this.setBackSpiritGfx.y = -38 + bodyLift;
+      if (v.dominantSetId === 'celestial_lotus') {
+        this.setBackSpiritGfx.rotation = elapsedSec * 1.15;
+        this.setBackSpiritGfx.alpha = 0.72 + 0.2 * Math.sin(elapsedSec * 4);
+      } else {
+        this.setBackSpiritGfx.rotation = Math.sin(elapsedSec * 2.2) * 0.04;
+        const roarScale = 1 + Math.sin(elapsedSec * 3.4) * 0.07;
+        this.setBackSpiritGfx.scale.set(roarScale);
+        this.setBackSpiritGfx.alpha = 0.56 + 0.24 * Math.sin(elapsedSec * 4.2);
+      }
+    }
+
+    // Set foreground persistent aura animation (all 6 Dark Gold sets!)
     if (this.setAuraGfx.visible) {
-      this.setAuraGfx.y = bodyLift;
-      this.setAuraGfx.alpha = 0.52 + 0.24 * Math.sin(elapsedSec * 4.2);
+      this.setAuraGfx.y = -32 + bodyLift;
       if (v.dominantSetId === 'astral_saber' || v.dominantSetId === 'celestial_lotus') {
-        this.setAuraGfx.rotation = elapsedSec * 0.9;
+        this.setAuraGfx.rotation = elapsedSec * 0.95;
+        this.setAuraGfx.alpha = 0.62 + 0.24 * Math.sin(elapsedSec * 4.8);
+      } else if (v.dominantSetId === 'asgard_thunder') {
+        // High-frequency electric crackle flicker!
+        this.setAuraGfx.rotation = Math.sin(elapsedSec * 17) * 0.14;
+        this.setAuraGfx.alpha = 0.45 + 0.52 * Math.abs(Math.sin(elapsedSec * 22));
+      } else if (v.dominantSetId === 'abyss_reaper') {
+        this.setAuraGfx.rotation = -elapsedSec * 0.7;
+        this.setAuraGfx.alpha = 0.55 + 0.3 * Math.sin(elapsedSec * 5.6);
       } else {
         this.setAuraGfx.rotation = 0;
-        const sc = 1 + Math.sin(elapsedSec * 3.5) * 0.05;
+        const sc = 1 + Math.sin(elapsedSec * 3.8) * 0.06;
         this.setAuraGfx.scale.set(sc);
+        this.setAuraGfx.alpha = 0.58 + 0.26 * Math.sin(elapsedSec * 4.6);
       }
+    }
+
+    // Orbiting laser funnel bits (Astral Saber 5pc+) or floating treasure gems (Greed Dragon 3pc)
+    const showAstralBits = v.dominantSetId === 'astral_saber' && v.dominantSetCount >= 5;
+    const showGreedGems = v.dominantSetId === 'greed_dragon' && v.dominantSetCount >= 3;
+    for (let i = 0; i < this.setBitSprites.length; i++) {
+      const bit = this.setBitSprites[i];
+      if (!showAstralBits && !showGreedGems) {
+        bit.visible = false;
+        continue;
+      }
+      const a = elapsedSec * (showAstralBits ? 4.4 : 2.5) + (i / this.setBitSprites.length) * TWO_PI;
+      const rx = showAstralBits ? 34 : 29;
+      const ry = showAstralBits ? 20 : 14;
+      bit.visible = true;
+      bit.tint = showAstralBits ? (i % 2 === 0 ? 0x00f5ff : 0xc026d3) : (i % 2 === 0 ? 0xfbbf24 : 0x34d399);
+      bit.position.set(Math.cos(a) * rx, -30 + Math.sin(a) * ry + bodyLift);
+      bit.rotation = showAstralBits ? a + Math.PI * 0.5 : elapsedSec * 3;
+      bit.scale.set(showAstralBits ? 0.34 : 0.24, showAstralBits ? 0.16 : 0.24);
+      bit.alpha = 0.88;
     }
 
     // Awakening golden/dragon/cyber burst aura!
@@ -1682,48 +1749,138 @@ export class PaperDoll {
   private rebuildSetAura(): void {
     const v = this.visuals;
     const g = this.setAuraGfx;
+    const back = this.setBackSpiritGfx;
     g.clear();
+    back.clear();
+    g.visible = false;
+    back.visible = false;
 
-    if (!v.dominantSetId || v.dominantSetCount < 4) {
-      g.visible = false;
+    if (!v.dominantSetId || v.dominantSetCount < 2) {
       return;
     }
 
-    g.visible = true;
-    const isUltimate = v.dominantSetCount >= 6;
     const theme = v.setThemeColor;
     const accent = v.setAccentColor;
+    const cnt = v.dominantSetCount;
 
-    if (v.dominantSetId === 'dragon_sovereign') {
-      // Towering fiery dragon spirit horns / jaw silhouette behind hero!
-      g.position.set(0, -40);
-      g.poly([-28, -28, -14, -44, -6, -24, 0, -34, 6, -24, 14, -44, 28, -28, 16, -6, -16, -6])
-        .stroke({ color: theme, width: isUltimate ? 3.5 : 2.2, alpha: 0.78 });
-      if (isUltimate) {
-        g.circle(-8, -22, 3.2).fill({ color: accent, alpha: 0.95 });
-        g.circle(8, -22, 3.2).fill({ color: accent, alpha: 0.95 });
+    switch (v.dominantSetId) {
+      case 'dragon_sovereign': {
+        // 3pc+: lava seam shimmer; 4pc+: fiery ring & flame shoulder corona; 6/6: towering Dragon Sovereign Spirit behind hero!
+        if (cnt >= 3) {
+          g.visible = true;
+          g.circle(0, 0, 26).stroke({ color: theme, width: cnt >= 4 ? 2.6 : 1.6, alpha: 0.55 });
+        }
+        if (cnt >= 6) {
+          back.visible = true;
+          // Majestic roaring translucent Golden-Crimson Dragon Sovereign silhouette rising behind hero!
+          // Sweeping spectral dragon spirit wings
+          back.moveTo(-12, 4).lineTo(-42, -26).lineTo(-56, -12).lineTo(-40, 10).lineTo(-22, 12).closePath()
+            .fill({ color: theme, alpha: 0.22 }).stroke({ color: accent, width: 2.2, alpha: 0.78 });
+          back.moveTo(12, 4).lineTo(42, -26).lineTo(56, -12).lineTo(40, 10).lineTo(22, 12).closePath()
+            .fill({ color: theme, alpha: 0.22 }).stroke({ color: accent, width: 2.2, alpha: 0.78 });
+          // Towering horned dragon head & fangs rising above hero's crown!
+          back.moveTo(-18, -14).lineTo(-32, -46).lineTo(-14, -28).lineTo(0, -40).lineTo(14, -28).lineTo(32, -46).lineTo(18, -14).lineTo(12, -2).lineTo(-12, -2).closePath()
+            .fill({ color: theme, alpha: 0.26 }).stroke({ color: accent, width: 2.6, alpha: 0.9 });
+          // Glowing dragon spirit eyes
+          back.ellipse(-7, -22, 3.6, 2.0).fill({ color: 0xfef08a, alpha: 0.96 });
+          back.ellipse(7, -22, 3.6, 2.0).fill({ color: 0xfef08a, alpha: 0.96 });
+        }
+        break;
       }
-    } else if (v.dominantSetId === 'astral_saber') {
-      // Dual holographic cyber orbital rings
-      g.position.set(0, -32);
-      g.ellipse(0, 0, 38, 16).stroke({ color: theme, width: 2.4, alpha: 0.8 });
-      if (isUltimate) {
-        g.ellipse(0, 0, 16, 38).stroke({ color: accent, width: 2.0, alpha: 0.72 });
+
+      case 'astral_saber': {
+        // 2pc+: neon rim ring; 6/6: dual tilted holographic Astral Orbital Rings!
+        if (cnt >= 3) {
+          g.visible = true;
+          g.ellipse(0, 0, 38, 15).stroke({ color: theme, width: 2.4, alpha: 0.82 });
+          if (cnt >= 6) {
+            g.ellipse(0, 0, 16, 40).stroke({ color: accent, width: 2.2, alpha: 0.78 });
+            g.circle(0, 0, 42).stroke({ color: 0xffffff, width: 1.2, alpha: 0.48 });
+          }
+        }
+        break;
       }
-    } else if (v.dominantSetId === 'celestial_lotus') {
-      // Blooming orbiting jade-gold lotus petals
-      g.position.set(0, -32);
-      const petals = isUltimate ? 8 : 5;
-      for (let i = 0; i < petals; i++) {
-        const a = (i / petals) * TWO_PI;
-        const cx = Math.cos(a) * 34;
-        const cy = Math.sin(a) * 34;
-        g.ellipse(cx, cy, 6, 3).fill({ color: i % 2 === 0 ? theme : accent, alpha: 0.8 });
+
+      case 'celestial_lotus': {
+        // 5pc+: rotating golden 8-trigram (Bagua) radiant sword wheel behind hero!
+        if (cnt >= 5) {
+          back.visible = true;
+          back.circle(0, 0, 34).stroke({ color: accent, width: 2.4, alpha: 0.82 });
+          back.circle(0, 0, 26).stroke({ color: theme, width: 1.8, alpha: 0.75 });
+          for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * TWO_PI;
+            const ca = Math.cos(a);
+            const sa = Math.sin(a);
+            const px = -sa * 2.8;
+            const py = ca * 2.8;
+            back.moveTo(ca * 44, sa * 44)
+              .lineTo(ca * 30 + px, sa * 30 + py)
+              .lineTo(ca * 24, sa * 24)
+              .lineTo(ca * 30 - px, sa * 30 - py)
+              .closePath()
+              .fill({ color: i % 2 === 0 ? theme : accent, alpha: 0.88 });
+          }
+        }
+        // 4pc+: blooming jade-gold lotus petals orbiting hero!
+        if (cnt >= 4) {
+          g.visible = true;
+          const petals = cnt >= 6 ? 8 : 5;
+          for (let i = 0; i < petals; i++) {
+            const a = (i / petals) * TWO_PI;
+            g.ellipse(Math.cos(a) * 35, Math.sin(a) * 35, 6.5, 3.2).fill({
+              color: i % 2 === 0 ? theme : accent,
+              alpha: 0.82,
+            });
+          }
+        }
+        break;
       }
-    } else {
-      // 4pc thunder/reaper/gold crackling outer ring
-      g.position.set(0, -30);
-      g.circle(0, 0, 32).stroke({ color: theme, width: 2.2, alpha: 0.65 });
+
+      case 'asgard_thunder': {
+        // 3pc+: crackling jagged electric lightning arcs around torso & weapon!
+        if (cnt >= 3) {
+          g.visible = true;
+          g.moveTo(-26, -12).lineTo(-16, -2).lineTo(-22, 6).lineTo(-12, 18)
+            .stroke({ color: accent, width: 2.6, alpha: 0.92, cap: 'round' });
+          g.moveTo(26, -14).lineTo(17, -2).lineTo(23, 5).lineTo(14, 17)
+            .stroke({ color: theme, width: 2.6, alpha: 0.92, cap: 'round' });
+          if (cnt >= 4) {
+            g.circle(0, 0, 34).stroke({ color: theme, width: 2.2, alpha: 0.72 });
+            g.moveTo(-14, -26).lineTo(0, -34).lineTo(14, -26).stroke({ color: 0xffffff, width: 2.0, alpha: 0.9 });
+          }
+        }
+        break;
+      }
+
+      case 'abyss_reaper': {
+        // 3pc+: dark crimson-purple shadow aura; 4/4: eerie skull-shadow jagged ring!
+        if (cnt >= 3) {
+          g.visible = true;
+          g.circle(0, 0, 31).stroke({ color: theme, width: 2.8, alpha: 0.78 });
+          if (cnt >= 4) {
+            g.circle(0, 0, 36).stroke({ color: accent, width: 2.0, alpha: 0.72 });
+            for (let i = 0; i < 6; i++) {
+              const a = (i / 6) * TWO_PI;
+              g.moveTo(Math.cos(a) * 28, Math.sin(a) * 28)
+                .lineTo(Math.cos(a + 0.14) * 41, Math.sin(a + 0.14) * 41)
+                .stroke({ color: accent, width: 2.2, alpha: 0.82 });
+            }
+          }
+        }
+        break;
+      }
+
+      case 'greed_dragon': {
+        // 2pc+: golden fortune ring; 3/3: glittering crown & royal gold halo!
+        if (cnt >= 2) {
+          g.visible = true;
+          g.circle(0, 0, 32).stroke({ color: theme, width: cnt >= 3 ? 2.6 : 1.8, alpha: 0.72 });
+          if (cnt >= 3) {
+            g.circle(0, -24, 15).stroke({ color: accent, width: 1.8, alpha: 0.75 });
+          }
+        }
+        break;
+      }
     }
   }
 }
@@ -2252,7 +2409,13 @@ export function renderPaperDollPortrait(
         : -0.74 + Math.sin(elapsedSec * 3.2) * 0.06;
   ctx.translate(wepX, wepY);
   ctx.rotate(wepRot);
-  ctx.scale(v.weaponLengthScale, v.weaponLengthScale);
+  const portraitBladeBonus =
+    v.dominantSetId === 'astral_saber' && v.dominantSetCount >= 6
+      ? 1.24
+      : v.dominantSetId === 'dragon_sovereign' && v.dominantSetCount >= 6
+        ? 1.14
+        : 1.0;
+  ctx.scale(v.weaponLengthScale * portraitBladeBonus, v.weaponLengthScale * portraitBladeBonus);
   {
     const pri = hexToCss(v.weaponPrimary);
     const sec = hexToCss(v.weaponSecondary);
@@ -2408,51 +2571,119 @@ export function renderPaperDollPortrait(
   }
   ctx.restore();
 
-  // --- LAYER 7: Dark Gold Set 4pc/6pc Aura, Orbiting Necklace Motes & Ambient Sparkles ---
-  if (v.dominantSetId && v.dominantSetCount >= 4) {
+  // --- LAYER 7: All 6 Dark Gold Set Evolution Auras, Orbiting Necklace Motes & Ambient Sparkles ---
+  if (v.dominantSetId && v.dominantSetCount >= 2) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = 0.55 + 0.22 * Math.sin(elapsedSec * 4.2);
     const themeCss = hexToCss(v.setThemeColor);
     const accentCss = hexToCss(v.setAccentColor);
-    const isUltimate = v.dominantSetCount >= 6;
-    if (v.dominantSetId === 'dragon_sovereign') {
+    const cnt = v.dominantSetCount;
+
+    if (v.dominantSetId === 'dragon_sovereign' && cnt >= 6) {
+      ctx.globalAlpha = 0.62 + 0.22 * Math.sin(elapsedSec * 4.2);
       ctx.translate(0, -40 + breath);
-      poly2d(ctx, [-28, -28, -14, -44, -6, -24, 0, -34, 6, -24, 14, -44, 28, -28, 16, -6, -16, -6]);
-      ctx.strokeStyle = themeCss;
-      ctx.lineWidth = isUltimate ? 3.2 : 2.0;
+      poly2d(ctx, [-12, 4, -42, -26, -54, -12, -38, 10, -20, 12]);
+      ctx.strokeStyle = accentCss;
+      ctx.lineWidth = 2;
       ctx.stroke();
-    } else if (v.dominantSetId === 'astral_saber') {
+      poly2d(ctx, [12, 4, 42, -26, 54, -12, 38, 10, 20, 12]);
+      ctx.stroke();
+      poly2d(ctx, [-18, -14, -32, -46, -14, -28, 0, -40, 14, -28, 32, -46, 18, -14, 12, -2, -12, -2]);
+      ctx.fillStyle = themeCss;
+      ctx.globalAlpha = 0.25;
+      ctx.fill();
+      ctx.globalAlpha = 0.88;
+      ctx.strokeStyle = accentCss;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.ellipse(-7, -22, 3.5, 2, 0, 0, TWO_PI);
+      ctx.ellipse(7, -22, 3.5, 2, 0, 0, TWO_PI);
+      ctx.fill();
+    } else if (v.dominantSetId === 'astral_saber' && cnt >= 3) {
+      ctx.globalAlpha = 0.72;
       ctx.translate(0, -32 + breath);
-      ctx.rotate(elapsedSec * 0.85);
+      ctx.save();
+      ctx.rotate(elapsedSec * 0.9);
       ctx.strokeStyle = themeCss;
       ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.ellipse(0, 0, 38, 15, 0, 0, TWO_PI);
       ctx.stroke();
-      if (isUltimate) {
+      if (cnt >= 6) {
         ctx.strokeStyle = accentCss;
         ctx.beginPath();
         ctx.ellipse(0, 0, 15, 38, 0, 0, TWO_PI);
         ctx.stroke();
       }
-    } else if (v.dominantSetId === 'celestial_lotus') {
+      ctx.restore();
+      if (cnt >= 5) {
+        for (let i = 0; i < 4; i++) {
+          const a = elapsedSec * 4.2 + (i / 4) * TWO_PI;
+          const bx = Math.cos(a) * 34;
+          const by = Math.sin(a) * 18;
+          ctx.fillStyle = i % 2 === 0 ? '#00f5ff' : '#c026d3';
+          ctx.beginPath();
+          ctx.arc(bx, by, 3.2, 0, TWO_PI);
+          ctx.fill();
+        }
+      }
+    } else if (v.dominantSetId === 'celestial_lotus' && cnt >= 4) {
+      ctx.globalAlpha = 0.75;
       ctx.translate(0, -32 + breath);
-      ctx.rotate(elapsedSec * 0.9);
-      const petals = isUltimate ? 8 : 5;
+      ctx.rotate(elapsedSec * 1.0);
+      if (cnt >= 5) {
+        ctx.strokeStyle = accentCss;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 32, 0, TWO_PI);
+        ctx.stroke();
+      }
+      const petals = cnt >= 6 ? 8 : 5;
       for (let i = 0; i < petals; i++) {
         const a = (i / petals) * TWO_PI;
         ctx.fillStyle = i % 2 === 0 ? themeCss : accentCss;
         ctx.beginPath();
-        ctx.ellipse(Math.cos(a) * 34, Math.sin(a) * 34, 5.5, 2.8, a, 0, TWO_PI);
+        ctx.ellipse(Math.cos(a) * 35, Math.sin(a) * 35, 5.8, 2.8, a, 0, TWO_PI);
         ctx.fill();
       }
-    } else {
-      ctx.translate(0, -30 + breath);
+    } else if (v.dominantSetId === 'asgard_thunder' && cnt >= 3) {
+      ctx.globalAlpha = 0.55 + 0.4 * Math.abs(Math.sin(elapsedSec * 18));
+      ctx.translate(0, -32 + breath);
+      ctx.strokeStyle = accentCss;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-26, -12);
+      ctx.lineTo(-16, -2);
+      ctx.lineTo(-22, 6);
+      ctx.lineTo(-12, 18);
+      ctx.moveTo(26, -14);
+      ctx.lineTo(17, -2);
+      ctx.lineTo(23, 5);
+      ctx.lineTo(14, 17);
+      ctx.stroke();
+    } else if (v.dominantSetId === 'abyss_reaper' && cnt >= 3) {
+      ctx.globalAlpha = 0.7;
+      ctx.translate(0, -32 + breath);
       ctx.strokeStyle = themeCss;
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(0, 0, 32, 0, TWO_PI);
+      ctx.stroke();
+      if (cnt >= 4) {
+        ctx.strokeStyle = accentCss;
+        ctx.beginPath();
+        ctx.arc(0, 0, 37, 0, TWO_PI);
+        ctx.stroke();
+      }
+    } else if (v.dominantSetId === 'greed_dragon' && cnt >= 2) {
+      ctx.globalAlpha = 0.72;
+      ctx.translate(0, -32 + breath);
+      ctx.strokeStyle = themeCss;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 31, 0, TWO_PI);
       ctx.stroke();
     }
     ctx.restore();

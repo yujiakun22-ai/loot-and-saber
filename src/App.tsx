@@ -1,12 +1,51 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameEngine } from './core';
+import {
+  getBlindBoxCost,
+  getDarkGoldCraftCost,
+  getSlotEnhanceBatchCost,
+  getSlotEnhanceBonus,
+} from './loot';
 import { renderPaperDollPortrait } from './render';
-import type { EquipSlot, RarityTier, UiSnapshot } from './types';
-import { EquipmentModal, HudOverlay } from './ui';
+import type {
+  DarkGoldSetId,
+  DifficultyId,
+  DungeonChapterId,
+  EquipSlot,
+  RarityTier,
+  UiSnapshot,
+} from './types';
+import {
+  EquipmentModal,
+  HudOverlay,
+  TownModals,
+  type BlindBoxRevealResult,
+  type NearbyTownStation,
+  type TownEconomyHelpers,
+  type TownModalTab,
+} from './ui';
+
+const TOWN_ECONOMY_HELPERS: TownEconomyHelpers = {
+  getSlotEnhanceCost: (currentLevel, times = 1) =>
+    getSlotEnhanceBatchCost(currentLevel, times),
+  getSlotEnhanceBonus: (slot, level) => {
+    const b = getSlotEnhanceBonus(slot, level);
+    return {
+      flatAttack: b.flatAtk,
+      flatDefense: b.flatDef,
+      flatHp: b.flatHp,
+      pctMultiplier: b.pctBonus,
+    };
+  },
+  getBlindBoxCost: (count, targetSlot, itemLevel) =>
+    getBlindBoxCost(count, targetSlot ?? null, itemLevel).gold,
+  getDarkGoldCraftCost: (setId) => getDarkGoldCraftCost(setId),
+};
 
 /**
  * Root shell for 《龙窟光刃：跨界打宝录》.
- * Mounts the 60FPS PixiJS v8 GameEngine beneath a throttled 10Hz React HUD & Equipment Modal.
+ * Mounts the 60FPS PixiJS v8 GameEngine beneath a throttled 10Hz React HUD,
+ * Equipment Paper Doll Modal, and Safe Town Hub Modals.
  */
 export function App() {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -14,6 +53,9 @@ export function App() {
 
   const [snapshot, setSnapshot] = useState<UiSnapshot | null>(null);
   const [isEquipmentOpen, setIsEquipmentOpen] = useState(false);
+  const [activeTownTab, setActiveTownTab] = useState<TownModalTab | null>(null);
+  const [blindBoxReveal, setBlindBoxReveal] = useState<BlindBoxRevealResult | null>(null);
+  const [nearbyTownStation, setNearbyTownStation] = useState<NearbyTownStation | null>(null);
 
   // Mount & cleanly teardown PixiJS v8 GameEngine (React StrictMode safe)
   useEffect(() => {
@@ -25,10 +67,33 @@ export function App() {
         setSnapshot(next);
       },
       onToggleEquipment: () => {
+        setActiveTownTab(null);
         setIsEquipmentOpen((prev) => !prev);
+      },
+      onSetEquipmentOpen: (open) => {
+        if (open) setActiveTownTab(null);
+        setIsEquipmentOpen(open);
+      },
+      onOpenTownTab: (tab) => {
+        setIsEquipmentOpen(false);
+        setActiveTownTab(tab);
+      },
+      onNearbyStationChange: (station) => {
+        setNearbyTownStation(
+          station ? { tab: station.id, label: station.label } : null,
+        );
+      },
+      onBlindBoxOpened: (payload) => {
+        setBlindBoxReveal({
+          items: payload.items,
+          triggeredPity: payload.triggeredPity,
+          count: payload.count,
+          timestamp: Date.now(),
+        });
       },
       onEscape: () => {
         setIsEquipmentOpen(false);
+        setActiveTownTab(null);
       },
     });
 
@@ -43,18 +108,75 @@ export function App() {
     };
   }, []);
 
-  // Sync modal overlay pause / input blocking cleanly with GameEngine
+  // Pause & block combat hotkeys cleanly whenever any modal is open
+  const anyModalOpen = isEquipmentOpen || activeTownTab !== null;
   useEffect(() => {
-    engineRef.current?.setModalOpen(isEquipmentOpen);
-  }, [isEquipmentOpen]);
+    engineRef.current?.setModalOpen(anyModalOpen);
+  }, [anyModalOpen]);
 
   // Stable action callbacks (prevents unnecessary React.memo re-renders)
   const handleToggleEquipment = useCallback(() => {
+    setActiveTownTab(null);
     setIsEquipmentOpen((prev) => !prev);
   }, []);
 
   const handleCloseEquipment = useCallback(() => {
     setIsEquipmentOpen(false);
+  }, []);
+
+  const handleOpenTownTab = useCallback((tab: TownModalTab) => {
+    setIsEquipmentOpen(false);
+    setActiveTownTab(tab);
+  }, []);
+
+  const handleCloseTownModal = useCallback(() => {
+    setActiveTownTab(null);
+  }, []);
+
+  const handleEnterTown = useCallback(() => {
+    setIsEquipmentOpen(false);
+    setActiveTownTab(null);
+    engineRef.current?.enterTown();
+  }, []);
+
+  const handleEnterDungeon = useCallback(
+    (chapterId: DungeonChapterId, difficulty: DifficultyId) => {
+      setIsEquipmentOpen(false);
+      setActiveTownTab(null);
+      setBlindBoxReveal(null);
+      engineRef.current?.enterDungeon(chapterId, difficulty);
+    },
+    [],
+  );
+
+  const handleEnhanceSlot = useCallback((slot: EquipSlot, times: 1 | 5) => {
+    engineRef.current?.enhanceSlot(slot, times);
+  }, []);
+
+  const handleOpenBlindBox = useCallback(
+    (count: 1 | 10, targetSlot?: EquipSlot) => {
+      engineRef.current?.openBlindBox(count, targetSlot ?? null);
+    },
+    [],
+  );
+
+  const handleDismissBlindBoxReveal = useCallback(() => {
+    setBlindBoxReveal(null);
+  }, []);
+
+  const handleCraftDarkGoldPiece = useCallback(
+    (setId: DarkGoldSetId, slot: EquipSlot) => {
+      engineRef.current?.craftDarkGoldPiece(setId, slot);
+    },
+    [],
+  );
+
+  const handleFeedItemToDragon = useCallback((uid: string) => {
+    engineRef.current?.feedItemToDragon(uid);
+  }, []);
+
+  const handleFeedDragonJunk = useCallback((maxRarity: RarityTier) => {
+    engineRef.current?.feedDragonJunk(maxRarity);
   }, []);
 
   const handleToggleAutoAttack = useCallback(() => {
@@ -67,6 +189,7 @@ export function App() {
 
   const handleRestartDungeon = useCallback(() => {
     setIsEquipmentOpen(false);
+    setActiveTownTab(null);
     engineRef.current?.restartDungeon();
   }, []);
 
@@ -127,17 +250,20 @@ export function App() {
             <h1 className="bg-gradient-to-r from-amber-200 via-amber-400 to-cyan-300 bg-clip-text text-xl font-black tracking-wide text-transparent">
               龙窟光刃：跨界打宝录
             </h1>
-            <p className="text-xs text-slate-400">正在点亮龙窟火把与光剑引擎...</p>
+            <p className="text-xs text-slate-400">正在点亮安全主城、随行小龙与光剑引擎...</p>
           </div>
         </div>
       )}
 
-      {/* Throttled ~10Hz Combat HUD Overlay */}
+      {/* Throttled ~10Hz Combat & Town HUD Overlay */}
       {snapshot && (
         <HudOverlay
           snapshot={snapshot}
-          isEquipmentOpen={isEquipmentOpen}
+          isEquipmentOpen={anyModalOpen}
+          nearbyTownStation={nearbyTownStation}
           onToggleEquipment={handleToggleEquipment}
+          onOpenTownTab={handleOpenTownTab}
+          onEnterTown={handleEnterTown}
           onToggleAutoAttack={handleToggleAutoAttack}
           onToggleAutoSkillQ={handleToggleAutoSkillQ}
           onRestartDungeon={handleRestartDungeon}
@@ -161,7 +287,29 @@ export function App() {
           onEquipBestAll={handleEquipBestAll}
           onSalvageItem={handleSalvageItem}
           onSalvageBelowRarity={handleSalvageBelowRarity}
+          onFeedItemToDragon={handleFeedItemToDragon}
+          onFeedDragonJunk={handleFeedDragonJunk}
           onSetAutoFilterRarity={handleSetAutoFilterRarity}
+        />
+      )}
+
+      {/* Safe Town Hub Modals (Portal, Blacksmith, 10x Blind Box, Shard Altar, 4-Stage Dragon) */}
+      {snapshot && (
+        <TownModals
+          activeTab={activeTownTab}
+          snapshot={snapshot}
+          economy={TOWN_ECONOMY_HELPERS}
+          blindBoxReveal={blindBoxReveal}
+          onSelectTab={handleOpenTownTab}
+          onClose={handleCloseTownModal}
+          onEnterDungeon={handleEnterDungeon}
+          onEnhanceSlot={handleEnhanceSlot}
+          onOpenBlindBox={handleOpenBlindBox}
+          onDismissBlindBoxReveal={handleDismissBlindBoxReveal}
+          onCraftDarkGoldPiece={handleCraftDarkGoldPiece}
+          onFeedDragonJunk={handleFeedDragonJunk}
+          onEquipItem={handleEquipItem}
+          onEquipBestAll={handleEquipBestAll}
         />
       )}
     </div>

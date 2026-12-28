@@ -1,5 +1,4 @@
 import {
-  DARKGOLD_SET_META,
   EQUIP_SLOTS,
   RARITY_CONFIG,
   SET_PIECE_DAMAGE_MULTIPLIER,
@@ -17,6 +16,7 @@ import type {
   StatAffixKey,
 } from '../types';
 import { clamp } from '../utils/math';
+import { DARKGOLD_SET_DEFINITIONS } from './DarkGoldSets';
 
 /** Base naked hero stats before gear and slot enhancements */
 const BASE_HERO_HP = 340;
@@ -128,7 +128,7 @@ function evaluateStatAffixWeight(
   }
 }
 
-function getSlotFlatEnhancementBonus(
+export function getSlotFlatEnhancementBonus(
   slot: EquipSlot,
   level: number,
 ): { atk: number; def: number; hp: number } {
@@ -137,18 +137,18 @@ function getSlotFlatEnhancementBonus(
   }
   switch (slot) {
     case 'weapon':
-      return { atk: level * 4, def: 0, hp: 0 };
+      return { atk: level * 5, def: 0, hp: 0 };
     case 'offhand':
-      return { atk: level * 1.5, def: level * 2.5, hp: level * 14 };
+      return { atk: level * 2, def: level * 3, hp: level * 18 };
     case 'helmet':
     case 'armor':
-      return { atk: 0, def: level * 3, hp: level * 22 };
+      return { atk: 0, def: level * 3.5, hp: level * 26 };
     case 'boots':
     case 'wings':
-      return { atk: level * 1, def: level * 2, hp: level * 14 };
+      return { atk: level * 1.5, def: level * 2.2, hp: level * 16 };
     case 'ring':
     case 'necklace':
-      return { atk: level * 2.5, def: level * 0.8, hp: level * 10 };
+      return { atk: level * 3, def: level * 1, hp: level * 12 };
   }
 }
 
@@ -168,7 +168,7 @@ export interface DragonStatBonuses {
 
 /**
  * Fully aggregates hero combat stats from equipped gear, lossless slot enhancements,
- * Dark Gold set tier progressions, and companion dragon auras.
+ * all 6 Dark Gold set progressive tier bonuses, and 4-stage dragon companion auras.
  */
 export function calculatePlayerStats(
   loadout: EquipmentLoadout,
@@ -279,7 +279,7 @@ export function calculatePlayerStats(
     }
   }
 
-  // Evaluate Dark Gold Epic Set progressive bonuses (DESIGN.md Section 6)
+  // Evaluate all 6 Dark Gold Epic Set progressive bonuses from DARKGOLD_SET_DEFINITIONS
   const activeSets: ActiveSetBonus[] = [];
   let setDamageMultiplier = 1.0;
 
@@ -289,110 +289,44 @@ export function calculatePlayerStats(
     const count = setCounts[setId] ?? 0;
     if (count <= 0) continue;
 
-    const meta = DARKGOLD_SET_META[setId];
-    const clampedCount = Math.min(count, meta.maxPieces);
+    const def = DARKGOLD_SET_DEFINITIONS[setId];
+    const clampedCount = Math.min(count, def.maxPieces);
     const activeTiers: number[] = [];
-    for (let t = 2; t <= clampedCount; t++) {
-      activeTiers.push(t);
+
+    for (let t = 0; t < def.tiers.length; t++) {
+      const tier = def.tiers[t];
+      if (clampedCount < tier.pieces) continue;
+      activeTiers.push(tier.pieces);
+
+      const b = tier.bonuses;
+      if (b.atkPct) atkPct += b.atkPct;
+      if (b.hpPct) hpPct += b.hpPct;
+      if (b.critRate) critRate += b.critRate;
+      if (b.critDamage) critDamage += b.critDamage;
+      if (b.attackSpeed) attackSpeedPct += b.attackSpeed;
+      if (b.moveSpeed) moveSpeedPct += b.moveSpeed;
+      if (b.rangePct) rangePct += b.rangePct;
+      if (b.damageReduction) damageReduction += b.damageReduction;
+      if (b.lifesteal) lifesteal += b.lifesteal;
+      if (b.goldFind) goldFind += b.goldFind;
+      if (b.magicFind) magicFind += b.magicFind;
+      if (b.grantAffix) {
+        mergeAffixEffect(activeAffixEffects, b.grantAffix.id, b.grantAffix.potency);
+      }
     }
 
-    const awakeningThreshold = meta.maxPieces === 3 ? 3 : 4;
     activeSets.push({
       setId,
-      name: meta.name,
+      name: def.name,
       equippedCount: clampedCount,
-      maxPieces: meta.maxPieces,
+      maxPieces: def.maxPieces,
       activeTiers,
-      awakeningUnlocked: clampedCount >= awakeningThreshold,
-      ultimateUnlocked: clampedCount >= meta.maxPieces,
+      awakeningUnlocked: clampedCount >= def.awakeningThreshold,
+      ultimateUnlocked: clampedCount >= def.maxPieces,
     });
 
     const tierMult = SET_PIECE_DAMAGE_MULTIPLIER[clampedCount] ?? 1.0;
     setDamageMultiplier *= tierMult;
-
-    // Apply concrete crossover set progression bonuses
-    switch (setId) {
-      case 'dragon_sovereign':
-        if (clampedCount >= 2) atkPct += 0.35;
-        if (clampedCount >= 4) {
-          atkPct += 0.45;
-          damageReduction += 0.25;
-        }
-        if (clampedCount >= 5) critRate += 0.25;
-        if (clampedCount >= 6) {
-          atkPct += 1.0;
-          hpPct += 0.5;
-        }
-        break;
-      case 'astral_saber':
-        if (clampedCount >= 2) {
-          attackSpeedPct += 0.35;
-          rangePct += 0.3;
-        }
-        if (clampedCount >= 3) {
-          moveSpeedPct += 0.18;
-          mergeAffixEffect(activeAffixEffects, 'sword_wave', 1.4);
-        }
-        if (clampedCount >= 4) critDamage += 0.8;
-        if (clampedCount >= 5) {
-          mergeAffixEffect(activeAffixEffects, 'orbit_swords', 4);
-        }
-        if (clampedCount >= 6) {
-          atkPct += 0.45;
-          critRate += 0.2;
-        }
-        break;
-      case 'celestial_lotus':
-        if (clampedCount >= 2) {
-          moveSpeedPct += 0.25;
-          attackSpeedPct += 0.2;
-        }
-        if (clampedCount >= 4) critRate += 0.25;
-        if (clampedCount >= 5) {
-          mergeAffixEffect(activeAffixEffects, 'sword_wave', 1.5);
-        }
-        if (clampedCount >= 6) {
-          atkPct += 0.55;
-          critDamage += 0.6;
-        }
-        break;
-      case 'asgard_thunder':
-        if (clampedCount >= 2) {
-          mergeAffixEffect(activeAffixEffects, 'chain_lightning', 1.5);
-        }
-        if (clampedCount >= 3) {
-          moveSpeedPct += 0.3;
-          attackSpeedPct += 0.25;
-        }
-        if (clampedCount >= 4) {
-          atkPct += 0.45;
-        }
-        break;
-      case 'abyss_reaper':
-        if (clampedCount >= 2) {
-          lifesteal += 0.1;
-          moveSpeedPct += 0.15;
-        }
-        if (clampedCount >= 3) {
-          mergeAffixEffect(activeAffixEffects, 'afterimage', 1.4);
-          critRate += 0.2;
-        }
-        if (clampedCount >= 4) {
-          atkPct += 0.4;
-          critDamage += 0.5;
-        }
-        break;
-      case 'greed_dragon':
-        if (clampedCount >= 2) {
-          goldFind += 1.0;
-          magicFind += 0.4;
-        }
-        if (clampedCount >= 3) {
-          magicFind += 0.35;
-          mergeAffixEffect(activeAffixEffects, 'greed_hand', 2);
-        }
-        break;
-    }
   }
 
   activeSets.sort((a, b) => b.equippedCount - a.equippedCount);
@@ -422,7 +356,7 @@ export function calculatePlayerStats(
   const finalMoveSpeed = Math.round(
     clamp(BASE_HERO_MOVE_SPEED * (1 + moveSpeedPct), 170, 520),
   );
-  const finalLifesteal = clamp(lifesteal, 0, 0.38);
+  const finalLifesteal = clamp(lifesteal, 0, 0.42);
   const finalCdr = clamp(cdr, 0, 0.5);
   const dragonAuraMult = 1 + (dragonBonuses?.damageAura ?? 0);
 

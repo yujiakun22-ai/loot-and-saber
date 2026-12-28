@@ -1,11 +1,19 @@
 import { Application, Container, type Ticker } from 'pixi.js';
 import {
   CombatSimulation,
+  TOWN_STATIONS,
   type CombatEvent,
   type CombatInput,
+  type EnhanceSlotResult,
+  type FeedDragonResult,
+  type Phase2DemoKitOptions,
+  type PlayerRuntimeState,
+  type TownStationId,
 } from '../combat';
 import { PERF_BUDGETS } from '../config/constants';
+import type { BlindBoxRollResult } from '../loot';
 import {
+  DragonPetRenderer,
   DungeonMapRenderer,
   PaperDoll,
   VfxEngine,
@@ -14,9 +22,11 @@ import {
   type GlowTextureAtlas,
 } from '../render';
 import type {
+  DarkGoldSetId,
   DifficultyId,
   DungeonChapterId,
   EquipSlot,
+  ItemInstance,
   RarityTier,
   UiSnapshot,
   Vec2,
@@ -25,19 +35,59 @@ import { clamp, damp, randRange } from '../utils/math';
 import { PerfMonitor } from '../utils/perf';
 import { InputManager } from './InputManager';
 
+export interface NearbyStationInfo {
+  id: TownStationId;
+  label: string;
+}
+
+export type TownModalKind = TownStationId | 'dragon';
+
 export interface GameEngineCallbacks {
   onSnapshot: (snapshot: UiSnapshot) => void;
   onToggleEquipment?: () => void;
+  onSetEquipmentOpen?: (open: boolean) => void;
+  onOpenTownTab?: (tab: TownModalKind) => void;
+  onNearbyStationChange?: (station: NearbyStationInfo | null) => void;
+  onBlindBoxOpened?: (payload: {
+    items: ItemInstance[];
+    triggeredPity: boolean;
+    count: 1 | 10;
+  }) => void;
   onEscape?: () => void;
 }
 
+export interface DragonVaultQaBridge {
+  getSnapshot: () => UiSnapshot;
+  getPlayerState: () => PlayerRuntimeState;
+  grantDemoKit: (opts?: Phase2DemoKitOptions) => UiSnapshot;
+  enterTown: () => void;
+  enterDungeon: (chapterId?: DungeonChapterId, difficulty?: DifficultyId) => void;
+  enhanceSlot: (slot: EquipSlot, times?: 1 | 5) => EnhanceSlotResult;
+  openBlindBox: (count: 1 | 10, targetSlot?: EquipSlot | null) => BlindBoxRollResult | null;
+  craftDarkGoldPiece: (setId: DarkGoldSetId, slot: EquipSlot) => ItemInstance | null;
+  feedDragonJunk: (maxRarity?: RarityTier) => FeedDragonResult;
+  equipItem: (uid: string) => boolean;
+  equipBestAll: () => number;
+  triggerAwakening: () => boolean;
+  triggerWeaponSkill: () => boolean;
+  spawnTestLootBurst: () => void;
+  openTownModal: (tab: TownModalKind | null) => void;
+  setEquipmentModal: (open: boolean) => void;
+}
+
+declare global {
+  interface Window {
+    __DRAGON_VAULT_QA__?: DragonVaultQaBridge;
+  }
+}
+
 /**
- * Main PixiJS v8 + CombatSimulation + PaperDoll + VfxEngine integration controller.
+ * Main PixiJS v8 + CombatSimulation + PaperDoll + DragonPetRenderer + VfxEngine controller.
  *
  * Responsibilities:
  * - React StrictMode-safe async PixiJS WebGL initialization and teardown.
  * - Smooth damped camera follow with room bounds, damped screen shake, and hitstop frames.
- * - Dispatches every CombatEvent to VfxEngine & PaperDoll (0ms loadout swap latency!).
+ * - Dispatches every Phase 1 & Phase 2 CombatEvent to VfxEngine, PaperDoll, and DragonPetRenderer.
  * - Pushes throttled ~10Hz UiSnapshot updates (+ immediate push on discrete UI actions)
  *   so React NEVER re-renders at 60FPS.
  */
@@ -53,12 +103,15 @@ export class GameEngine {
   private worldContainer: Container | null = null;
   private mapRenderer: DungeonMapRenderer | null = null;
   private paperDoll: PaperDoll | null = null;
+  private dragonPetRenderer: DragonPetRenderer | null = null;
   private vfx: VfxEngine | null = null;
   private inputManager: InputManager | null = null;
 
   private initialized = false;
   private destroyed = false;
   private modalOpen = false;
+  private lastNearbyStation: TownStationId | null = null;
+  private qaBridgeRef: DragonVaultQaBridge | null = null;
 
   // Timing, camera, shake & hitstop
   private elapsedSec = 0;
@@ -91,7 +144,7 @@ export class GameEngine {
   constructor(host: HTMLElement, callbacks: GameEngineCallbacks) {
     this.host = host;
     this.callbacks = callbacks;
-    this.sim = new CombatSimulation('ch1_goblin_mine', 'normal');
+    this.sim = new CombatSimulation('ch1_goblin_mine', 'normal', 'town');
     this.perfMonitor = new PerfMonitor(60);
   }
 
@@ -136,6 +189,7 @@ export class GameEngine {
 
     const mapRenderer = new DungeonMapRenderer(atlas);
     const paperDoll = new PaperDoll(atlas);
+    const dragonPetRenderer = new DragonPetRenderer(atlas);
     const vfx = new VfxEngine(atlas);
 
     // Mount world layers in exact 2.5D depth order
@@ -148,8 +202,8 @@ export class GameEngine {
       vfx.topLayer,
     );
 
-    // Place PaperDoll inside mapRenderer.entityLayer (sortableChildren=true) for 2.5D Y-sorting!
-    mapRenderer.entityLayer.addChild(paperDoll.container);
+    // Place PaperDoll & DragonPetRenderer inside mapRenderer.entityLayer for seamless 2.5D Y-sorting!
+    mapRenderer.entityLayer.addChild(paperDoll.container, dragonPetRenderer.container);
 
     // Mount world & screen-space vignette layer on PixiJS stage
     app.stage.addChild(worldContainer);
@@ -159,6 +213,7 @@ export class GameEngine {
     this.worldContainer = worldContainer;
     this.mapRenderer = mapRenderer;
     this.paperDoll = paperDoll;
+    this.dragonPetRenderer = dragonPetRenderer;
     this.vfx = vfx;
 
     // Attach unified InputManager
@@ -183,6 +238,11 @@ export class GameEngine {
         onQuickEquip: () => {
           this.quickEquipBestUpgrade();
         },
+        onInteract: () => {
+          if (this.lastNearbyStation) {
+            this.callbacks.onOpenTownTab?.(this.lastNearbyStation);
+          }
+        },
         onEscape: () => {
           this.callbacks.onEscape?.();
         },
@@ -199,12 +259,13 @@ export class GameEngine {
     // Drain constructor bootstrap events (initial room_changed & loadout_changed)
     this.consumeCombatEvents();
 
-    // Sync initial hero transform & camera immediately
+    // Sync initial hero, dragon pet & camera immediately
     const room = this.sim.getCurrentRoom();
     const player = this.sim.getPlayerState();
     paperDoll.container.position.set(player.x, player.y);
     paperDoll.container.zIndex = player.y;
     paperDoll.setFacing(player.facing);
+    dragonPetRenderer.sync(this.sim.getDragonPet(), 0, 0);
     this.snapCameraToPlayer();
 
     // Sync first visual frame so there is no empty flash
@@ -213,6 +274,7 @@ export class GameEngine {
     mapRenderer.update(0, 0, room.cleared);
 
     this.initialized = true;
+    this.installQaBridge();
     this.pushUiSnapshot();
 
     app.ticker.add(this.handleTick);
@@ -222,6 +284,11 @@ export class GameEngine {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+
+    if (typeof window !== 'undefined' && window.__DRAGON_VAULT_QA__ === this.qaBridgeRef) {
+      delete window.__DRAGON_VAULT_QA__;
+    }
+    this.qaBridgeRef = null;
 
     if (this.inputManager) {
       this.inputManager.destroy();
@@ -236,6 +303,12 @@ export class GameEngine {
       this.paperDoll.container.removeFromParent();
       this.paperDoll.destroy();
       this.paperDoll = null;
+    }
+
+    if (this.dragonPetRenderer) {
+      this.dragonPetRenderer.container.removeFromParent();
+      this.dragonPetRenderer.destroy();
+      this.dragonPetRenderer = null;
     }
 
     if (this.vfx) {
@@ -271,7 +344,7 @@ export class GameEngine {
   }
 
   /* ==========================================================================
-   * PUBLIC UI & GAMEPLAY ACTION API
+   * PUBLIC UI, TOWN HUB & GAMEPLAY ACTION API
    * ========================================================================== */
 
   setModalOpen(open: boolean): void {
@@ -279,6 +352,80 @@ export class GameEngine {
     this.inputManager?.setUiBlocked(open);
     this.sim.setPaused(open);
     this.pushUiSnapshot();
+  }
+
+  enterTown(): void {
+    this.hitstopTimer = 0;
+    this.shakeIntensity = 0;
+    this.shakeTimer = 0;
+    this.vfx?.clear();
+    this.sim.enterTown();
+    this.consumeCombatEvents();
+    this.snapCameraToPlayer();
+    this.pushUiSnapshot();
+  }
+
+  enterDungeon(chapterId?: DungeonChapterId, difficulty?: DifficultyId): void {
+    this.hitstopTimer = 0;
+    this.shakeIntensity = 0;
+    this.shakeTimer = 0;
+    this.vfx?.clear();
+    this.sim.enterDungeon(chapterId, difficulty);
+    this.consumeCombatEvents();
+    this.snapCameraToPlayer();
+    this.pushUiSnapshot();
+  }
+
+  restartDungeon(chapterId?: DungeonChapterId, difficulty?: DifficultyId): void {
+    this.enterDungeon(chapterId, difficulty);
+  }
+
+  enhanceSlot(slot: EquipSlot, times: 1 | 5 = 1): EnhanceSlotResult {
+    const result = this.sim.enhanceSlot(slot, times);
+    if (result.upgraded > 0) {
+      this.consumeCombatEvents();
+      this.pushUiSnapshot();
+    }
+    return result;
+  }
+
+  openBlindBox(
+    count: 1 | 10,
+    targetSlot?: EquipSlot | null,
+  ): BlindBoxRollResult | null {
+    const result = this.sim.openBlindBox(count, targetSlot ?? null);
+    if (result) {
+      this.consumeCombatEvents();
+      this.pushUiSnapshot();
+    }
+    return result;
+  }
+
+  craftDarkGoldPiece(setId: DarkGoldSetId, slot: EquipSlot): ItemInstance | null {
+    const item = this.sim.craftDarkGoldPiece(setId, slot);
+    if (item) {
+      this.consumeCombatEvents();
+      this.pushUiSnapshot();
+    }
+    return item;
+  }
+
+  feedItemToDragon(uid: string): FeedDragonResult {
+    const res = this.sim.feedItemToDragon(uid);
+    if (res.count > 0) {
+      this.consumeCombatEvents();
+      this.pushUiSnapshot();
+    }
+    return res;
+  }
+
+  feedDragonJunk(maxRarity: RarityTier = 'blue'): FeedDragonResult {
+    const res = this.sim.feedDragonJunk(maxRarity);
+    if (res.count > 0) {
+      this.consumeCombatEvents();
+      this.pushUiSnapshot();
+    }
+    return res;
   }
 
   equipItem(uid: string): boolean {
@@ -362,17 +509,6 @@ export class GameEngine {
     this.pushUiSnapshot();
   }
 
-  restartDungeon(chapterId?: DungeonChapterId, difficulty?: DifficultyId): void {
-    this.hitstopTimer = 0;
-    this.shakeIntensity = 0;
-    this.shakeTimer = 0;
-    this.vfx?.clear();
-    this.sim.restartDungeon(chapterId, difficulty);
-    this.consumeCombatEvents();
-    this.snapCameraToPlayer();
-    this.pushUiSnapshot();
-  }
-
   triggerDodge(): boolean {
     const input = this.inputManager?.getState();
     const ok = this.sim.triggerDodge(input?.moveDir);
@@ -419,6 +555,7 @@ export class GameEngine {
       !this.app ||
       !this.mapRenderer ||
       !this.paperDoll ||
+      !this.dragonPetRenderer ||
       !this.vfx ||
       !this.worldContainer
     ) {
@@ -451,10 +588,10 @@ export class GameEngine {
       this.sim.update(dt, this.combatInputScratch);
     }
 
-    // 3. Consume & dispatch all structured CombatEvents to VfxEngine & PaperDoll
+    // 3. Consume & dispatch all structured CombatEvents to VfxEngine, PaperDoll & DragonPet
     this.consumeCombatEvents();
 
-    // 4. Sync PaperDoll, DungeonMap, Projectiles, OrbitSwords & VFX
+    // 4. Sync PaperDoll, DragonPet, DungeonMap, Projectiles, OrbitSwords & VFX
     const player = this.sim.getPlayerState();
     const room = this.sim.getCurrentRoom();
     const enemies = this.sim.getEnemies();
@@ -473,6 +610,27 @@ export class GameEngine {
     );
 
     const visualDt = this.modalOpen ? 0 : dt;
+    this.dragonPetRenderer.sync(this.sim.getDragonPet(), visualDt, this.elapsedSec);
+
+    // Sync active Awakening Ultimate anchor (e.g. Dragon Sovereign sweeping breath cone)
+    if (player.awakeningActive) {
+      this.vfx.updateAwakeningAnchor(player.x, player.y, player.aimAngle);
+    }
+
+    // Sync Town station proximity highlight & [F] prompt
+    const nearbyStation =
+      player.mode === 'town' ? this.sim.getNearbyTownStation(TOWN_STATIONS) : null;
+    this.mapRenderer.setHighlightedTownStation(nearbyStation);
+    if (nearbyStation !== this.lastNearbyStation) {
+      this.lastNearbyStation = nearbyStation;
+      const stationMeta = nearbyStation
+        ? TOWN_STATIONS.find((s) => s.id === nearbyStation)
+        : null;
+      this.callbacks.onNearbyStationChange?.(
+        stationMeta ? { id: stationMeta.id, label: stationMeta.label } : null,
+      );
+    }
+
     this.mapRenderer.syncEnemies(enemies, visualDt, this.elapsedSec);
     this.mapRenderer.syncLootDrops(drops, this.elapsedSec);
     this.mapRenderer.update(dt, this.elapsedSec, room.cleared);
@@ -518,6 +676,7 @@ export class GameEngine {
 
     const vfx = this.vfx;
     const doll = this.paperDoll;
+    const dragon = this.dragonPetRenderer;
     const map = this.mapRenderer;
     const budget = this.perfMonitor.getBudget();
 
@@ -586,6 +745,36 @@ export class GameEngine {
           this.snapshotDirty = true;
           break;
         }
+        case 'set_awakening_vfx': {
+          if (ev.setId) {
+            vfx?.spawnSetAwakeningVfx(ev.setId, ev.x, ev.y, ev.angle, ev.roomW, ev.roomH);
+          }
+          this.snapshotDirty = true;
+          break;
+        }
+        case 'dragon_breath': {
+          vfx?.spawnDragonBreath(ev.x, ev.y, ev.angle, ev.stage);
+          break;
+        }
+        case 'dragon_evolved': {
+          vfx?.spawnEvolutionBurst(ev.x, ev.y);
+          dragon?.triggerEvolutionFlash();
+          this.snapshotDirty = true;
+          break;
+        }
+        case 'blindbox_opened': {
+          this.callbacks.onBlindBoxOpened?.({
+            items: ev.items,
+            triggeredPity: ev.triggeredPity,
+            count: ev.count,
+          });
+          this.snapshotDirty = true;
+          break;
+        }
+        case 'slot_enhanced': {
+          this.snapshotDirty = true;
+          break;
+        }
         case 'screen_shake': {
           if (ev.intensity >= this.shakeIntensity || this.shakeTimer <= 0) {
             this.shakeIntensity = Math.max(this.shakeIntensity, ev.intensity);
@@ -600,7 +789,11 @@ export class GameEngine {
         }
         case 'room_changed': {
           const room = this.sim.getCurrentRoom();
-          map?.loadRoom(room, ev.chapterId);
+          map?.loadRoom(
+            room,
+            ev.chapterId,
+            room.type === 'town' ? TOWN_STATIONS : undefined,
+          );
           vfx?.clear();
           this.snapCameraToPlayer();
           this.snapshotDirty = true;
@@ -621,8 +814,52 @@ export class GameEngine {
   }
 
   /* ==========================================================================
-   * CAMERA & UI SNAPSHOT BRIDGE
+   * CAMERA, QA BRIDGE & UI SNAPSHOT
    * ========================================================================== */
+
+  private installQaBridge(): void {
+    if (typeof window === 'undefined') return;
+    const bridge: DragonVaultQaBridge = {
+      getSnapshot: () => this.sim.buildUiSnapshot(this.perfMonitor.getMetrics()),
+      getPlayerState: () => this.sim.getPlayerState(),
+      grantDemoKit: (opts) => {
+        this.sim.debugGrantPhase2DemoKit(opts);
+        this.consumeCombatEvents();
+        this.dragonPetRenderer?.sync(this.sim.getDragonPet(), 0, this.elapsedSec);
+        this.pushUiSnapshot();
+        return this.sim.buildUiSnapshot(this.perfMonitor.getMetrics());
+      },
+      enterTown: () => this.enterTown(),
+      enterDungeon: (ch, diff) => this.enterDungeon(ch, diff),
+      enhanceSlot: (slot, times = 1) => this.enhanceSlot(slot, times),
+      openBlindBox: (count, targetSlot) => this.openBlindBox(count, targetSlot),
+      craftDarkGoldPiece: (setId, slot) => this.craftDarkGoldPiece(setId, slot),
+      feedDragonJunk: (maxRarity) => this.feedDragonJunk(maxRarity),
+      equipItem: (uid) => this.equipItem(uid),
+      equipBestAll: () => this.equipBestAll(),
+      triggerAwakening: () => this.triggerAwakening(),
+      triggerWeaponSkill: () => this.triggerWeaponSkill(),
+      spawnTestLootBurst: () => this.spawnTestLootBurst(),
+      openTownModal: (tab) => {
+        if (tab) {
+          this.callbacks.onOpenTownTab?.(tab);
+        } else {
+          this.callbacks.onEscape?.();
+        }
+      },
+      setEquipmentModal: (open) => {
+        if (this.callbacks.onSetEquipmentOpen) {
+          this.callbacks.onSetEquipmentOpen(open);
+        } else if (open) {
+          this.callbacks.onToggleEquipment?.();
+        } else {
+          this.callbacks.onEscape?.();
+        }
+      },
+    };
+    this.qaBridgeRef = bridge;
+    window.__DRAGON_VAULT_QA__ = bridge;
+  }
 
   private snapCameraToPlayer(): void {
     if (!this.app || !this.worldContainer) return;

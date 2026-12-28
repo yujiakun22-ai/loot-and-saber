@@ -1,12 +1,19 @@
 import { Container, Graphics, Sprite, Text } from 'pixi.js';
 import {
+  DARKGOLD_SET_META,
   MAX_DAMAGE_NUMBERS,
   MAX_PARTICLES,
   MAX_PROJECTILES,
   MAX_TRAILS,
 } from '../config/constants';
-import type { DamageNumberKind, FootprintEffectKind, Vec2 } from '../types';
-import { clamp, DEG_TO_RAD, easeOutBack, easeOutCubic, randRange } from '../utils/math';
+import type {
+  DamageNumberKind,
+  DarkGoldSetId,
+  DragonStage,
+  FootprintEffectKind,
+  Vec2,
+} from '../types';
+import { clamp, DEG_TO_RAD, easeOutBack, easeOutCubic, randRange, TWO_PI } from '../utils/math';
 import type { VfxBudget } from '../utils/perf';
 import { ObjectPool } from '../utils/pool';
 import type { GlowTextureAtlas } from './GlowTextures';
@@ -119,6 +126,45 @@ interface PooledProjectileNode {
   staleFrames: number;
 }
 
+interface PooledBeam {
+  container: Container;
+  gfx: Graphics;
+  originGlow: Sprite;
+  age: number;
+  lifetime: number;
+  startAlpha: number;
+}
+
+interface PooledSkySword {
+  container: Container;
+  gfx: Graphics;
+  glow: Sprite;
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  color: number;
+  accent: number;
+  age: number;
+  fallDuration: number;
+  holdDuration: number;
+  impacted: boolean;
+  isLotus: boolean;
+}
+
+interface ActiveSetUltimate {
+  setId: DarkGoldSetId;
+  x: number;
+  y: number;
+  angleRad: number;
+  roomW: number;
+  roomH: number;
+  elapsed: number;
+  duration: number;
+  waveTimer: number;
+  secondaryTimer: number;
+}
+
 const DEFAULT_BUDGET: VfxBudget = {
   quality: 'high',
   maxParticles: MAX_PARTICLES,
@@ -132,6 +178,8 @@ const DEFAULT_BUDGET: VfxBudget = {
 
 const MAX_LIGHTNING_BOLTS = 32;
 const MAX_METEORS = 24;
+const MAX_BEAMS = 24;
+const MAX_SKY_SWORDS = 28;
 const MAX_ORBIT_SWORD_NODES = 16;
 const LIGHTNING_PTS_SCRATCH: number[] = [];
 
@@ -308,10 +356,18 @@ export class VfxEngine {
   private readonly slashPool: ObjectPool<PooledSlash>;
   private readonly lightningPool: ObjectPool<PooledLightning>;
   private readonly meteorPool: ObjectPool<PooledMeteor>;
+  private readonly beamPool: ObjectPool<PooledBeam>;
+  private readonly skySwordPool: ObjectPool<PooledSkySword>;
   private readonly damageTextPool: ObjectPool<PooledDamageText>;
   private readonly projectilePool: ObjectPool<PooledProjectileNode>;
   private readonly activeProjectilesById = new Map<string, PooledProjectileNode>();
   private readonly syncedIdsScratch = new Set<string>();
+
+  // Multi-second Dark Gold Set Awakening Ultimate director (zero per-frame alloc)
+  private readonly ultimateFloorGfx = new Graphics();
+  private readonly dragonBreathGfx = new Graphics();
+  private readonly dragonBreathGlow: Sprite;
+  private activeUltimate: ActiveSetUltimate | null = null;
 
   private readonly orbitSwordNodes: Container[] = [];
   private readonly orbitSwordShapes: Graphics[] = [];
@@ -576,6 +632,85 @@ export class VfxEngine {
         allowEvictOldest: true,
       },
     );
+
+    // Pre-allocate pooled laser/breath beams
+    this.beamPool = new ObjectPool<PooledBeam>(
+      () => {
+        const container = new Container();
+        container.visible = false;
+        const originGlow = new Sprite(this.atlas.softGlow);
+        originGlow.anchor.set(0.5);
+        originGlow.blendMode = 'add';
+        const gfx = new Graphics();
+        gfx.blendMode = 'add';
+        container.addChild(originGlow, gfx);
+        this.midLayer.addChild(container);
+        return { container, gfx, originGlow, age: 0, lifetime: 0.35, startAlpha: 1 };
+      },
+      (b) => {
+        b.container.visible = false;
+        b.age = 0;
+      },
+      {
+        initialSize: 10,
+        maxSize: MAX_BEAMS,
+        allowEvictOldest: true,
+      },
+    );
+
+    // Pre-allocate pooled sky-falling laser/immortal swords for Astral Saber & Celestial Lotus ultimates
+    this.skySwordPool = new ObjectPool<PooledSkySword>(
+      () => {
+        const container = new Container();
+        container.visible = false;
+        const glow = new Sprite(this.atlas.softGlow);
+        glow.anchor.set(0.5);
+        glow.blendMode = 'add';
+        const gfx = new Graphics();
+        gfx.blendMode = 'add';
+        container.addChild(glow, gfx);
+        this.midLayer.addChild(container);
+        return {
+          container,
+          gfx,
+          glow,
+          startX: 0,
+          startY: 0,
+          targetX: 0,
+          targetY: 0,
+          color: 0x00f5ff,
+          accent: 0xc026d3,
+          age: 0,
+          fallDuration: 0.24,
+          holdDuration: 0.26,
+          impacted: false,
+          isLotus: false,
+        };
+      },
+      (s) => {
+        s.container.visible = false;
+        s.age = 0;
+        s.impacted = false;
+      },
+      {
+        initialSize: 12,
+        maxSize: MAX_SKY_SWORDS,
+        allowEvictOldest: true,
+      },
+    );
+
+    // Pre-allocate sustained ultimate floor seal & Dragon Sovereign sweeping breath cone
+    this.ultimateFloorGfx.blendMode = 'add';
+    this.ultimateFloorGfx.visible = false;
+    this.groundLayer.addChild(this.ultimateFloorGfx);
+
+    this.dragonBreathGfx.blendMode = 'add';
+    this.dragonBreathGfx.visible = false;
+    this.dragonBreathGlow = new Sprite(this.atlas.softGlow);
+    this.dragonBreathGlow.anchor.set(0.5);
+    this.dragonBreathGlow.blendMode = 'add';
+    this.dragonBreathGlow.visible = false;
+    this.midLayer.addChild(this.dragonBreathGlow, this.dragonBreathGfx);
 
     // Pre-allocate orbit sword visual nodes
     for (let i = 0; i < MAX_ORBIT_SWORD_NODES; i++) {
@@ -1294,6 +1429,614 @@ export class VfxEngine {
     }
   }
 
+  /** Launches a dedicated multi-second pooled Awakening Ultimate spectacle for any of the 6 Dark Gold Sets */
+  spawnSetAwakeningVfx(
+    setId: DarkGoldSetId,
+    x: number,
+    y: number,
+    angleRad: number,
+    roomW = 1360,
+    roomH = 860,
+  ): void {
+    const meta = DARKGOLD_SET_META[setId];
+    this.spawnAwakeningBurst(x, y, meta.themeColor);
+
+    this.activeUltimate = {
+      setId,
+      x,
+      y,
+      angleRad,
+      roomW: Math.max(400, roomW),
+      roomH: Math.max(300, roomH),
+      elapsed: 0,
+      duration: Math.max(3.8, meta.awakeningDurationSec),
+      waveTimer: 0,
+      secondaryTimer: 0,
+    };
+
+    this.rebuildUltimateFloorSeal(setId, x, y, meta.themeColor, meta.accentColor);
+    if (setId === 'dragon_sovereign') {
+      this.dragonBreathGfx.visible = true;
+      this.dragonBreathGlow.visible = true;
+      this.redrawDragonSovereignCone(x, y, angleRad, 0);
+    } else {
+      this.dragonBreathGfx.visible = false;
+      this.dragonBreathGlow.visible = false;
+    }
+  }
+
+  /** Optional per-frame hero anchor sync so Dragon Sovereign breath cone & seals follow the player smoothly */
+  updateAwakeningAnchor(x: number, y: number, angleRad: number): void {
+    if (!this.activeUltimate) return;
+    this.activeUltimate.x = x;
+    this.activeUltimate.y = y;
+    this.activeUltimate.angleRad = angleRad;
+  }
+
+  /**
+   * Renders Stage 1–4 Dragon Companion breath attack VFX:
+   * - Stage 1: fiery baby fireball burst
+   * - Stage 2: 48° sweeping flame cone
+   * - Stage 3: piercing crimson-gold dragon flame lance beam
+   * - Stage 4: astral prism-gold cosmic dragon beam + starburst nova
+   */
+  spawnDragonBreath(x: number, y: number, angleRad: number, stage: DragonStage): void {
+    const ca = Math.cos(angleRad);
+    const sa = Math.sin(angleRad);
+
+    if (stage === 1) {
+      // Cute baby dragon fireball puff
+      this.emitParticle({
+        texture: this.atlas.softGlow,
+        x: x + ca * 18,
+        y: y + sa * 18,
+        vx: ca * 260,
+        vy: sa * 260,
+        color: 0xff6b2c,
+        lifetime: 0.32,
+        startScaleX: 0.45,
+        endScaleX: 0.14,
+        startAlpha: 0.95,
+        drag: 1.8,
+      });
+      const sparks = Math.max(3, Math.round(6 * this.budget.particleSpawnScale));
+      for (let i = 0; i < sparks; i++) {
+        const a = angleRad + randRange(-0.28, 0.28);
+        const spd = randRange(160, 320);
+        this.emitParticle({
+          texture: this.atlas.spark,
+          x: x + ca * 14,
+          y: y + sa * 14,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          color: i % 2 === 0 ? 0xfef08a : 0xf97316,
+          lifetime: 0.28,
+          startScaleX: 0.42,
+          startScaleY: 0.22,
+          endScaleX: 0.04,
+          endScaleY: 0.04,
+          startAlpha: 0.95,
+          drag: 3.5,
+          orientToVelocity: true,
+        });
+      }
+      return;
+    }
+
+    const beam = this.beamPool.acquire();
+    if (beam) {
+      const g = beam.gfx;
+      g.clear();
+      const len = stage === 2 ? 195 : stage === 3 ? 305 : 375;
+      const spread = stage === 2 ? 0.42 : stage === 3 ? 0.16 : 0.22;
+      const outerColor = stage === 4 ? 0x38bdf8 : stage === 3 ? 0xff3b1f : 0xf97316;
+      const midColor = stage === 4 ? 0xfbbf24 : 0xf59e0b;
+
+      const drawCone = (coneLen: number, halfSpread: number, fillCol: number, alpha: number) => {
+        const halfW = Math.tan(halfSpread) * coneLen;
+        g.moveTo(0, -6)
+          .lineTo(coneLen, -halfW)
+          .lineTo(coneLen * 1.06, 0)
+          .lineTo(coneLen, halfW)
+          .lineTo(0, 6)
+          .closePath()
+          .fill({ color: fillCol, alpha });
+      };
+
+      drawCone(len, spread * 1.22, outerColor, 0.34);
+      drawCone(len * 0.96, spread * 0.78, midColor, 0.76);
+      drawCone(len * 0.9, spread * 0.34, 0xffffff, 0.96);
+
+      beam.container.position.set(x, y);
+      beam.container.rotation = angleRad;
+      beam.container.visible = true;
+      beam.originGlow.tint = midColor;
+      beam.originGlow.scale.set(stage === 4 ? 0.95 : 0.65);
+      beam.originGlow.alpha = 0.9;
+      beam.age = 0;
+      beam.lifetime = stage === 4 ? 0.46 : stage === 3 ? 0.38 : 0.32;
+      beam.startAlpha = 1;
+    }
+
+    const sparkCount = Math.max(5, Math.round((stage * 4 + 2) * this.budget.particleSpawnScale));
+    for (let i = 0; i < sparkCount; i++) {
+      const a = angleRad + randRange(-0.34, 0.34);
+      const spd = randRange(180, 420 + stage * 45);
+      const col = stage === 4 ? (i % 3 === 0 ? 0x38bdf8 : i % 3 === 1 ? 0xfde047 : 0xffffff) : i % 2 === 0 ? 0xfef08a : 0xff5a1f;
+      this.emitParticle({
+        texture: stage === 4 && i % 3 === 0 ? this.atlas.star : this.atlas.spark,
+        x: x + ca * 16,
+        y: y + sa * 16,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        color: col,
+        lifetime: randRange(0.24, 0.46),
+        startScaleX: stage === 4 ? 0.56 : 0.46,
+        startScaleY: stage === 4 && i % 3 === 0 ? 0.56 : 0.24,
+        endScaleX: 0.04,
+        endScaleY: 0.04,
+        startAlpha: 0.96,
+        drag: 3.4,
+        rotationSpeed: stage === 4 && i % 3 === 0 ? 4.5 : 0,
+        orientToVelocity: !(stage === 4 && i % 3 === 0),
+        priority: stage >= 3 ? 'epic' : 'normal',
+      });
+    }
+
+    // Stage 4 bonus astral starburst nova at beam muzzle!
+    if (stage === 4) {
+      this.emitParticle({
+        texture: this.atlas.ringGlow,
+        x: x + ca * 26,
+        y: y + sa * 26,
+        vx: 0,
+        vy: 0,
+        color: 0x38bdf8,
+        lifetime: 0.36,
+        startScaleX: 0.2,
+        endScaleX: 1.5,
+        startAlpha: 0.9,
+        priority: 'epic',
+      });
+    }
+  }
+
+  /** Celebratory golden-prism evolution burst when Dragon Companion advances a stage */
+  spawnEvolutionBurst(x: number, y: number): void {
+    this.spawnEpicDropFlash(0xfbbf24);
+
+    // Rising radiant golden pillar flash
+    this.emitParticle({
+      texture: this.atlas.beamGrad,
+      x,
+      y: y + 10,
+      vx: 0,
+      vy: -40,
+      color: 0xfde047,
+      lifetime: 0.65,
+      startScaleX: 1.4,
+      startScaleY: 1.8,
+      endScaleX: 0.2,
+      endScaleY: 2.3,
+      startAlpha: 0.95,
+      priority: 'epic',
+    });
+
+    // Triple expanding concentric evolution rings
+    const ringColors = [0xffffff, 0xfbbf24, 0x38bdf8];
+    for (let i = 0; i < ringColors.length; i++) {
+      this.emitParticle({
+        texture: this.atlas.ringGlow,
+        x,
+        y,
+        vx: 0,
+        vy: 0,
+        color: ringColors[i],
+        lifetime: 0.42 + i * 0.14,
+        startScaleX: 0.2,
+        endScaleX: 1.8 + i * 0.9,
+        startAlpha: 0.95,
+        onGround: true,
+        priority: 'epic',
+      });
+    }
+
+    // Celebratory star fountain
+    const count = Math.max(12, Math.round(24 * Math.max(0.65, this.budget.particleSpawnScale)));
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * TWO_PI;
+      const spd = randRange(120, 320);
+      this.emitParticle({
+        texture: i % 2 === 0 ? this.atlas.star : this.atlas.spark,
+        x,
+        y: y - 20,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 65,
+        color: i % 3 === 0 ? 0x38bdf8 : i % 3 === 1 ? 0xfde047 : 0xffffff,
+        lifetime: randRange(0.45, 0.78),
+        startScaleX: i % 2 === 0 ? 0.52 : 0.6,
+        startScaleY: i % 2 === 0 ? 0.52 : 0.28,
+        endScaleX: 0.05,
+        endScaleY: 0.05,
+        startAlpha: 1,
+        drag: 2.6,
+        gravity: 160,
+        rotationSpeed: i % 2 === 0 ? 5 : 0,
+        orientToVelocity: i % 2 !== 0,
+        priority: 'epic',
+      });
+    }
+  }
+
+  private rebuildUltimateFloorSeal(
+    setId: DarkGoldSetId,
+    x: number,
+    y: number,
+    theme: number,
+    accent: number,
+  ): void {
+    const g = this.ultimateFloorGfx;
+    g.clear();
+    g.position.set(x, y);
+    g.rotation = 0;
+    g.visible = true;
+
+    if (setId === 'astral_saber') {
+      // Cyber hexagonal star-grid floor seal!
+      g.circle(0, 0, 210).stroke({ color: theme, width: 3.5, alpha: 0.75 });
+      g.circle(0, 0, 155).stroke({ color: accent, width: 2.2, alpha: 0.68 });
+      for (let i = 0; i < 6; i++) {
+        const a1 = (i / 6) * TWO_PI;
+        const a2 = ((i + 2) / 6) * TWO_PI;
+        g.moveTo(Math.cos(a1) * 205, Math.sin(a1) * 205)
+          .lineTo(Math.cos(a2) * 205, Math.sin(a2) * 205)
+          .stroke({ color: i % 2 === 0 ? theme : accent, width: 2.2, alpha: 0.62 });
+      }
+    } else if (setId === 'celestial_lotus') {
+      // Blooming celestial jade-gold lotus array
+      g.circle(0, 0, 195).stroke({ color: theme, width: 3.2, alpha: 0.72 });
+      g.circle(0, 0, 130).stroke({ color: accent, width: 2.0, alpha: 0.72 });
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TWO_PI;
+        g.ellipse(Math.cos(a) * 160, Math.sin(a) * 160, 28, 12)
+          .stroke({ color: i % 2 === 0 ? theme : accent, width: 2.2, alpha: 0.68 });
+      }
+    } else if (setId === 'abyss_reaper') {
+      // Dark crimson-violet reaper domain circle
+      g.circle(0, 0, 200).stroke({ color: theme, width: 4, alpha: 0.75 });
+      g.circle(0, 0, 165).stroke({ color: accent, width: 2.4, alpha: 0.78 });
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * TWO_PI;
+        g.moveTo(Math.cos(a) * 165, Math.sin(a) * 165)
+          .lineTo(Math.cos(a + 0.12) * 218, Math.sin(a + 0.12) * 218)
+          .stroke({ color: accent, width: 2.5, alpha: 0.65 });
+      }
+    } else {
+      // Radiant golden/dragon/thunder floor ring
+      g.circle(0, 0, 175).stroke({ color: theme, width: 3.5, alpha: 0.62 });
+      g.circle(0, 0, 120).stroke({ color: accent, width: 2.0, alpha: 0.56 });
+    }
+  }
+
+  private redrawDragonSovereignCone(x: number, y: number, angleRad: number, elapsed: number): void {
+    const g = this.dragonBreathGfx;
+    g.clear();
+    const sweep = Math.sin(elapsed * 4.2) * 0.24;
+    const beamAngle = angleRad + sweep;
+    const pulse = 0.92 + 0.1 * Math.sin(elapsed * 26);
+    const len = 460 * pulse;
+
+    const drawCone = (coneLen: number, halfSpread: number, col: number, alpha: number) => {
+      const hw = Math.tan(halfSpread) * coneLen;
+      g.moveTo(10, -14)
+        .lineTo(coneLen, -hw)
+        .lineTo(coneLen * 1.07, 0)
+        .lineTo(coneLen, hw)
+        .lineTo(10, 14)
+        .closePath()
+        .fill({ color: col, alpha });
+    };
+
+    drawCone(len, 0.34, 0xdc2626, 0.3);
+    drawCone(len * 0.96, 0.24, 0xff5a1f, 0.64);
+    drawCone(len * 0.92, 0.13, 0xfbbf24, 0.85);
+    drawCone(len * 0.85, 0.055, 0xffffff, 0.96);
+
+    g.position.set(x, y - 20);
+    g.rotation = beamAngle;
+
+    this.dragonBreathGlow.position.set(x + Math.cos(beamAngle) * 26, y - 20 + Math.sin(beamAngle) * 26);
+    this.dragonBreathGlow.tint = 0xff6b2c;
+    this.dragonBreathGlow.scale.set(1.25 * pulse);
+    this.dragonBreathGlow.alpha = 0.85;
+  }
+
+  private spawnSkySwordStrike(
+    tx: number,
+    ty: number,
+    color: number,
+    accent: number,
+    isLotus: boolean,
+  ): void {
+    const s = this.skySwordPool.acquire();
+    if (!s) return;
+
+    s.startX = tx + randRange(isLotus ? 75 : 40, isLotus ? 135 : 85);
+    s.startY = ty - randRange(270, 350);
+    s.targetX = tx;
+    s.targetY = ty;
+    s.color = color;
+    s.accent = accent;
+    s.age = 0;
+    s.fallDuration = isLotus ? 0.19 : 0.22;
+    s.holdDuration = isLotus ? 0.16 : 0.32;
+    s.impacted = false;
+    s.isLotus = isLotus;
+
+    const g = s.gfx;
+    g.clear();
+    const len = isLotus ? 56 : 82;
+    const halfW = isLotus ? 6 : 9.5;
+    // Giant glowing falling blade pointing along +X
+    g.moveTo(len * 0.5, 0)
+      .lineTo(len * 0.18, -halfW)
+      .lineTo(-len * 0.5, -halfW * 0.55)
+      .lineTo(-len * 0.5, halfW * 0.55)
+      .lineTo(len * 0.18, halfW)
+      .closePath()
+      .fill({ color, alpha: 0.88 });
+    g.moveTo(len * 0.46, 0)
+      .lineTo(len * 0.16, -halfW * 0.4)
+      .lineTo(-len * 0.44, -halfW * 0.22)
+      .lineTo(-len * 0.44, halfW * 0.22)
+      .lineTo(len * 0.16, halfW * 0.4)
+      .closePath()
+      .fill({ color: 0xffffff, alpha: 0.98 });
+    g.roundRect(-len * 0.56, -halfW * 1.1, 6, halfW * 2.2, 2).fill({ color: accent, alpha: 0.95 });
+
+    const fallAngle = Math.atan2(ty - s.startY, tx - s.startX);
+    s.container.position.set(s.startX, s.startY);
+    s.container.rotation = fallAngle;
+    s.container.alpha = 1;
+    s.container.visible = true;
+
+    s.glow.tint = color;
+    s.glow.scale.set(isLotus ? 0.65 : 0.95, isLotus ? 0.3 : 0.4);
+    s.glow.alpha = 0.72;
+  }
+
+  private spawnCrisscrossLaser(x1: number, y1: number, x2: number, y2: number, color: number): void {
+    const beam = this.beamPool.acquire();
+    if (!beam) return;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.max(40, Math.hypot(dx, dy));
+    const angle = Math.atan2(dy, dx);
+    const g = beam.gfx;
+    g.clear();
+    g.roundRect(0, -10, len, 20, 10).fill({ color, alpha: 0.3 });
+    g.roundRect(0, -4.5, len, 9, 4.5).fill({ color, alpha: 0.88 });
+    g.roundRect(0, -1.8, len, 3.6, 1.8).fill({ color: 0xffffff, alpha: 1.0 });
+
+    beam.container.position.set(x1, y1);
+    beam.container.rotation = angle;
+    beam.container.visible = true;
+    beam.originGlow.tint = color;
+    beam.originGlow.scale.set(0.55);
+    beam.originGlow.alpha = 0.8;
+    beam.age = 0;
+    beam.lifetime = 0.28;
+    beam.startAlpha = 1;
+  }
+
+  private updateActiveUltimate(step: number): void {
+    const u = this.activeUltimate;
+    if (!u) return;
+
+    u.elapsed += step;
+    if (u.elapsed >= u.duration) {
+      this.activeUltimate = null;
+      this.ultimateFloorGfx.visible = false;
+      this.dragonBreathGfx.visible = false;
+      this.dragonBreathGlow.visible = false;
+      return;
+    }
+
+    const fadeOut = u.duration - u.elapsed < 0.55 ? (u.duration - u.elapsed) / 0.55 : 1;
+    const spreadX = Math.min(340, u.roomW * 0.28);
+    const spreadY = Math.min(220, u.roomH * 0.28);
+
+    // Animate persistent floor seal
+    this.ultimateFloorGfx.position.set(u.x, u.y);
+    this.ultimateFloorGfx.rotation += step * (u.setId === 'astral_saber' ? 0.55 : u.setId === 'celestial_lotus' ? -0.75 : 0.35);
+    this.ultimateFloorGfx.alpha = fadeOut * (0.55 + 0.22 * Math.sin(u.elapsed * 6));
+
+    u.waveTimer -= step;
+    u.secondaryTimer -= step;
+
+    switch (u.setId) {
+      case 'dragon_sovereign': {
+        this.redrawDragonSovereignCone(u.x, u.y, u.angleRad, u.elapsed);
+        this.dragonBreathGfx.alpha = fadeOut;
+        this.dragonBreathGlow.alpha = fadeOut * 0.85;
+        if (u.waveTimer <= 0) {
+          u.waveTimer = 0.06;
+          const beamAngle = u.angleRad + Math.sin(u.elapsed * 4.2) * 0.24;
+          const sparks = Math.max(2, Math.round(4 * this.budget.particleSpawnScale));
+          for (let i = 0; i < sparks; i++) {
+            const a = beamAngle + randRange(-0.24, 0.24);
+            const spd = randRange(360, 680);
+            this.emitParticle({
+              texture: i % 3 === 0 ? this.atlas.softGlow : this.atlas.spark,
+              x: u.x + Math.cos(beamAngle) * 26,
+              y: u.y - 20 + Math.sin(beamAngle) * 26,
+              vx: Math.cos(a) * spd,
+              vy: Math.sin(a) * spd,
+              color: i % 2 === 0 ? 0xfbbf24 : 0xff4d1a,
+              lifetime: randRange(0.28, 0.52),
+              startScaleX: i % 3 === 0 ? 0.55 : 0.72,
+              startScaleY: i % 3 === 0 ? 0.55 : 0.3,
+              endScaleX: 0.08,
+              endScaleY: 0.08,
+              startAlpha: 0.92 * fadeOut,
+              drag: 1.5,
+              orientToVelocity: i % 3 !== 0,
+              priority: 'epic',
+            });
+          }
+        }
+        break;
+      }
+
+      case 'astral_saber': {
+        if (u.waveTimer <= 0) {
+          u.waveTimer = 0.16;
+          const tx = clamp(u.x + randRange(-spreadX, spreadX), 80, u.roomW - 80);
+          const ty = clamp(u.y + randRange(-spreadY, spreadY), 80, u.roomH - 80);
+          const isCyan = Math.random() > 0.42;
+          this.spawnSkySwordStrike(tx, ty, isCyan ? 0x00f5ff : 0xc026d3, isCyan ? 0xc026d3 : 0x00f5ff, false);
+        }
+        if (u.secondaryTimer <= 0) {
+          u.secondaryTimer = 0.34;
+          const a = randRange(0, TWO_PI);
+          const cx = clamp(u.x + randRange(-160, 160), 120, u.roomW - 120);
+          const cy = clamp(u.y + randRange(-110, 110), 120, u.roomH - 120);
+          this.spawnCrisscrossLaser(
+            cx - Math.cos(a) * 240,
+            cy - Math.sin(a) * 240,
+            cx + Math.cos(a) * 240,
+            cy + Math.sin(a) * 240,
+            Math.random() > 0.5 ? 0x00f5ff : 0xe879f9,
+          );
+        }
+        break;
+      }
+
+      case 'celestial_lotus': {
+        if (u.waveTimer <= 0) {
+          u.waveTimer = 0.11;
+          const tx = clamp(u.x + randRange(-spreadX, spreadX), 80, u.roomW - 80);
+          const ty = clamp(u.y + randRange(-spreadY, spreadY), 80, u.roomH - 80);
+          this.spawnSkySwordStrike(tx, ty, Math.random() > 0.3 ? 0x2dd4bf : 0xfde047, 0xfde047, true);
+        }
+        break;
+      }
+
+      case 'asgard_thunder': {
+        if (u.waveTimer <= 0) {
+          u.waveTimer = 0.17;
+          const tx = clamp(u.x + randRange(-spreadX, spreadX), 80, u.roomW - 80);
+          const ty = clamp(u.y + randRange(-spreadY, spreadY), 80, u.roomH - 80);
+          this.spawnChainLightning(
+            [
+              { x: tx + randRange(-26, 26), y: ty - 340 },
+              { x: tx + randRange(-14, 14), y: ty - 160 },
+              { x: tx, y: ty },
+            ],
+            Math.random() > 0.45 ? 0x818cf8 : 0xfacc15,
+          );
+          this.emitParticle({
+            texture: this.atlas.ringGlow,
+            x: tx,
+            y: ty,
+            vx: 0,
+            vy: 0,
+            color: 0xfacc15,
+            lifetime: 0.34,
+            startScaleX: 0.22,
+            endScaleX: 1.45,
+            startAlpha: 0.95,
+            onGround: true,
+            priority: 'epic',
+          });
+          this.emitParticle({
+            texture: this.atlas.beamGrad,
+            x: tx,
+            y: ty + 8,
+            vx: 0,
+            vy: 0,
+            color: 0xc7d2fe,
+            lifetime: 0.16,
+            startScaleX: 0.85,
+            startScaleY: 1.45,
+            endScaleX: 0.1,
+            endScaleY: 1.5,
+            startAlpha: 0.9,
+            priority: 'epic',
+          });
+        }
+        break;
+      }
+
+      case 'abyss_reaper': {
+        if (u.waveTimer <= 0) {
+          u.waveTimer = 0.18;
+          const tx = clamp(u.x + randRange(-spreadX, spreadX), 90, u.roomW - 90);
+          const ty = clamp(u.y + randRange(-spreadY, spreadY), 90, u.roomH - 90);
+          const slashAngle = randRange(0, TWO_PI);
+          this.spawnSlashArc(
+            tx,
+            ty,
+            slashAngle,
+            randRange(95, 138),
+            165,
+            Math.random() > 0.45 ? 0xf43f5e : 0xa855f7,
+            24,
+            false,
+          );
+          this.spawnCrisscrossLaser(
+            tx - Math.cos(slashAngle) * 110,
+            ty - Math.sin(slashAngle) * 110,
+            tx + Math.cos(slashAngle) * 110,
+            ty + Math.sin(slashAngle) * 110,
+            0x9333ea,
+          );
+        }
+        break;
+      }
+
+      case 'greed_dragon': {
+        if (u.waveTimer <= 0) {
+          u.waveTimer = 0.13;
+          const tx = clamp(u.x + randRange(-spreadX, spreadX), 80, u.roomW - 80);
+          const ty = clamp(u.y + randRange(-spreadY, spreadY), 80, u.roomH - 80);
+          this.emitParticle({
+            texture: this.atlas.ringGlow,
+            x: tx,
+            y: ty,
+            vx: 0,
+            vy: 0,
+            color: Math.random() > 0.35 ? 0xfbbf24 : 0x34d399,
+            lifetime: 0.42,
+            startScaleX: 0.18,
+            endScaleX: 1.35,
+            startAlpha: 0.88,
+            onGround: true,
+            priority: 'epic',
+          });
+          const coins = Math.max(3, Math.round(5 * this.budget.particleSpawnScale));
+          for (let i = 0; i < coins; i++) {
+            this.emitParticle({
+              texture: this.atlas.star,
+              x: tx + randRange(-26, 26),
+              y: ty - randRange(160, 250),
+              vx: randRange(-40, 40),
+              vy: randRange(360, 520),
+              color: i % 3 === 0 ? 0x34d399 : 0xfde047,
+              lifetime: 0.48,
+              startScaleX: 0.44,
+              endScaleX: 0.16,
+              startAlpha: 1,
+              rotationSpeed: 6,
+              priority: 'epic',
+            });
+          }
+        }
+        break;
+      }
+    }
+  }
+
   /** Massive high-dopamine Awakening ultimate activation burst */
   spawnAwakeningBurst(x: number, y: number, color: number): void {
     this.spawnEpicDropFlash(color);
@@ -1462,6 +2205,56 @@ export class VfxEngine {
       return true;
     });
 
+    // 4b. Update pooled beams (dragon breath & Astral crisscross lasers)
+    this.beamPool.updateActive((b) => {
+      b.age += step;
+      if (b.age >= b.lifetime) return false;
+      const t = b.age / b.lifetime;
+      b.container.alpha = b.startAlpha * (1 - t * t);
+      b.container.scale.y = 1 - t * 0.45;
+      return true;
+    });
+
+    // 4c. Update sky-falling swords (Astral Saber & Celestial Lotus ultimates)
+    this.skySwordPool.updateActive((s) => {
+      s.age += step;
+      const total = s.fallDuration + s.holdDuration;
+      if (s.age >= total) return false;
+      if (s.age < s.fallDuration) {
+        const t = clamp(s.age / s.fallDuration, 0, 1);
+        s.container.position.set(
+          s.startX + (s.targetX - s.startX) * t,
+          s.startY + (s.targetY - s.startY) * t,
+        );
+      } else {
+        s.container.position.set(s.targetX, s.targetY);
+        if (!s.impacted) {
+          s.impacted = true;
+          this.emitParticle({
+            texture: this.atlas.ringGlow,
+            x: s.targetX,
+            y: s.targetY,
+            vx: 0,
+            vy: 0,
+            color: s.color,
+            lifetime: 0.36,
+            startScaleX: 0.18,
+            endScaleX: s.isLotus ? 1.15 : 1.55,
+            startAlpha: 0.92,
+            onGround: true,
+            priority: 'epic',
+          });
+          this.spawnHitSparks(s.targetX, s.targetY, s.accent, s.isLotus ? 4 : 6);
+        }
+        const holdT = (s.age - s.fallDuration) / Math.max(0.05, s.holdDuration);
+        s.container.alpha = Math.max(0, 1 - holdT);
+      }
+      return true;
+    });
+
+    // 4d. Step sustained Dark Gold Set Awakening Ultimate director
+    this.updateActiveUltimate(step);
+
     // 5. Update floating damage numbers
     this.damageTextPool.updateActive((d) => {
       d.age += step;
@@ -1525,7 +2318,9 @@ export class VfxEngine {
       activeTrails:
         this.slashPool.activeCount +
         this.lightningPool.activeCount +
-        this.meteorPool.activeCount,
+        this.meteorPool.activeCount +
+        this.beamPool.activeCount +
+        this.skySwordPool.activeCount,
       activeDamageNumbers: this.damageTextPool.activeCount,
     };
   }
@@ -1536,9 +2331,15 @@ export class VfxEngine {
     this.slashPool.releaseAll();
     this.lightningPool.releaseAll();
     this.meteorPool.releaseAll();
+    this.beamPool.releaseAll();
+    this.skySwordPool.releaseAll();
     this.damageTextPool.releaseAll();
     this.projectilePool.releaseAll();
     this.activeProjectilesById.clear();
+    this.activeUltimate = null;
+    this.ultimateFloorGfx.visible = false;
+    this.dragonBreathGfx.visible = false;
+    this.dragonBreathGlow.visible = false;
     for (let i = 0; i < this.orbitSwordNodes.length; i++) {
       this.orbitSwordNodes[i].visible = false;
     }

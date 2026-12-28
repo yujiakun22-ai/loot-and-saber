@@ -2,18 +2,29 @@ import React, { useMemo, useState } from 'react';
 import {
   AWAKENING_MAX_ENERGY,
   CHAPTER_CONFIG,
+  DARKGOLD_SET_META,
   DIFFICULTY_CONFIG,
+  DRAGON_STAGE_NAMES,
   RARITY_CONFIG,
   SLOT_LABELS,
 } from '../config/constants';
 import type { ItemInstance, MinimapRoomSnapshot, UiSnapshot } from '../types';
-import { formatCompactNumber } from '../utils/math';
+import { formatCompactNumber, hexToCss } from '../utils/math';
+import type { TownModalTab } from './TownModals';
 import { ItemIconSvg, ROOM_TYPE_LABELS, itemToIconProps } from './itemVisuals';
+
+export interface NearbyTownStation {
+  tab: TownModalTab;
+  label: string;
+}
 
 export interface HudOverlayProps {
   snapshot: UiSnapshot;
   isEquipmentOpen: boolean;
+  nearbyTownStation?: NearbyTownStation | null;
   onToggleEquipment: () => void;
+  onOpenTownTab?: (tab: TownModalTab) => void;
+  onEnterTown?: () => void;
   onToggleAutoAttack: () => void;
   onToggleAutoSkillQ: () => void;
   onRestartDungeon: () => void;
@@ -104,7 +115,6 @@ const MinimapWidget: React.FC<{
       </div>
 
       <div className="relative mx-auto" style={{ width, height }}>
-        {/* Connectors between adjacent grid rooms */}
         <svg
           width={width}
           height={height}
@@ -208,14 +218,17 @@ const MinimapWidget: React.FC<{
 MinimapWidget.displayName = 'MinimapWidget';
 
 /**
- * Throttled 10Hz combat HUD overlay for 《龙窟光刃：跨界打宝录》.
+ * Throttled 10Hz combat & Town Hub HUD overlay for 《龙窟光刃：跨界打宝录》.
  * Outer wrapper is strictly `pointer-events-none`; only interactive controls use `pointer-events-auto`.
  */
 export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
   ({
     snapshot,
     isEquipmentOpen,
+    nearbyTownStation,
     onToggleEquipment,
+    onOpenTownTab,
+    onEnterTown,
     onToggleAutoAttack,
     onToggleAutoSkillQ,
     onRestartDungeon,
@@ -227,6 +240,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
   }) => {
     const [dismissedUpgradeUid, setDismissedUpgradeUid] = useState<string | null>(null);
 
+    const isTown = snapshot.mode === 'town';
     const hpPct = Math.max(
       0,
       Math.min(100, (snapshot.playerHp / Math.max(1, snapshot.playerMaxHp)) * 100),
@@ -246,7 +260,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
       bestUpgrade !== null &&
       bestUpgrade.item.uid !== dismissedUpgradeUid;
 
-    const { skills, perf, boss, room } = snapshot;
+    const { skills, perf, boss, room, dragonPet } = snapshot;
     const dodgePct =
       skills.dodgeMaxCooldown > 0
         ? Math.min(100, (skills.dodgeCooldown / skills.dodgeMaxCooldown) * 100)
@@ -259,8 +273,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
       0,
       Math.min(100, (skills.awakeningEnergy / AWAKENING_MAX_ENERGY) * 100),
     );
-    const awakeningReady =
-      awakeningPct >= 100 || skills.awakeningActive;
+    const awakeningReady = awakeningPct >= 100 || skills.awakeningActive;
+    const awakeningSetMeta = skills.awakeningSetId
+      ? DARKGOLD_SET_META[skills.awakeningSetId]
+      : null;
+    const awakeningAccent = awakeningSetMeta ? hexToCss(awakeningSetMeta.themeColor) : '#f59e0b';
 
     const fpsColor =
       perf.fps >= 55
@@ -279,29 +296,42 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
     return (
       <div className="pointer-events-none absolute inset-0 z-20 select-none overflow-hidden">
         {/* ======================== TOP-LEFT HUD ======================== */}
-        <div className="pointer-events-auto absolute top-3 left-3 flex w-[316px] flex-col gap-2">
+        <div className="pointer-events-auto absolute top-3 left-3 flex w-[328px] flex-col gap-2">
           {/* Hero Vitals + Currency Card */}
           <div className="rounded-xl border border-amber-500/25 bg-[#0b0f1a]/88 p-2.5 shadow-xl backdrop-blur-md">
-            {/* Chapter & Room Row */}
+            {/* Location / Chapter Row */}
             <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate font-extrabold text-amber-200">
-                  第{chapterCfg.index}章 · {chapterCfg.name}
-                </span>
-                <span
-                  className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold"
-                  style={{
-                    color: diffCfg.colorHex,
-                    backgroundColor: `${diffCfg.colorHex}20`,
-                  }}
-                >
-                  {diffCfg.label}
-                </span>
-              </div>
-              {room && (
-                <span className="shrink-0 font-mono text-[10px] text-slate-300">
-                  房 {room.index + 1}/{room.totalRooms} · {ROOM_TYPE_LABELS[room.type]}
-                </span>
+              {isTown ? (
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-extrabold text-amber-200">
+                    🏰 安全主城 · 龙窟整备广场
+                  </span>
+                  <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                    安全区
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate font-extrabold text-amber-200">
+                      第{chapterCfg.index}章 · {chapterCfg.name}
+                    </span>
+                    <span
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold"
+                      style={{
+                        color: diffCfg.colorHex,
+                        backgroundColor: `${diffCfg.colorHex}20`,
+                      }}
+                    >
+                      {diffCfg.label}
+                    </span>
+                  </div>
+                  {room && (
+                    <span className="shrink-0 font-mono text-[10px] text-slate-300">
+                      房 {room.index + 1}/{room.totalRooms} · {ROOM_TYPE_LABELS[room.type]}
+                    </span>
+                  )}
+                </>
               )}
             </div>
 
@@ -331,8 +361,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
 
             {/* DPS & Currencies Row */}
             <div className="mt-2 grid grid-cols-4 gap-1.5 text-center">
-              <div className="rounded-lg border border-white/8 bg-slate-900/75 px-1.5 py-1">
-                <div className="text-[9.5px] text-slate-400">实时 DPS</div>
+              <div
+                title={`峰值 DPS: ${formatCompactNumber(snapshot.dpsMeter.peakDps)}`}
+                className="rounded-lg border border-white/8 bg-slate-900/75 px-1.5 py-1"
+              >
+                <div className="text-[9.5px] text-slate-400">
+                  {isTown ? '木桩 DPS' : '实时 DPS'}
+                </div>
                 <div className="font-mono text-xs font-black text-cyan-300">
                   {formatCompactNumber(snapshot.dpsMeter.currentDps)}
                 </div>
@@ -355,6 +390,25 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
                   {formatCompactNumber(snapshot.darkGoldShards)}
                 </div>
               </div>
+            </div>
+
+            {/* Town Peak DPS & Dragon Pet Compact Pill */}
+            <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px]">
+              <button
+                type="button"
+                data-ui-interactive="true"
+                onClick={() => onOpenTownTab?.('dragon')}
+                className="flex cursor-pointer items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-950/40 px-2 py-0.5 font-bold text-emerald-200 transition hover:border-emerald-400"
+              >
+                <span>🐉</span>
+                <span>
+                  {dragonPet.stage}阶·{DRAGON_STAGE_NAMES[dragonPet.stage]}
+                </span>
+                <span className="font-mono text-emerald-400">Lv.{dragonPet.level}</span>
+              </button>
+              <span className="font-mono text-slate-400">
+                峰值 {formatCompactNumber(snapshot.dpsMeter.peakDps)}
+              </span>
             </div>
           </div>
 
@@ -400,14 +454,29 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
               )}
             </button>
 
-            <button
-              type="button"
-              data-ui-interactive="true"
-              onClick={onRestartDungeon}
-              className="cursor-pointer rounded-lg border border-slate-500/50 bg-slate-900/85 px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-slate-300 hover:bg-slate-800"
-            >
-              ↻ 重新开刷
-            </button>
+            {!isTown && onEnterTown && (
+              <button
+                type="button"
+                data-ui-interactive="true"
+                data-testid="return-town-btn"
+                title="安全返回主城，100% 保留本局全部装备、金币与暗金碎片"
+                onClick={onEnterTown}
+                className="cursor-pointer rounded-lg border border-sky-400/65 bg-sky-500/20 px-2.5 py-1 text-[11px] font-extrabold text-sky-200 transition hover:bg-sky-500/35"
+              >
+                🏰 安全回城
+              </button>
+            )}
+
+            {!isTown && (
+              <button
+                type="button"
+                data-ui-interactive="true"
+                onClick={onRestartDungeon}
+                className="cursor-pointer rounded-lg border border-slate-500/50 bg-slate-900/85 px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-slate-300 hover:bg-slate-800"
+              >
+                ↻ 重新开刷
+              </button>
+            )}
 
             {onSpawnTestLootBurst && (
               <button
@@ -423,10 +492,65 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
           </div>
         </div>
 
-        {/* ======================== TOP-CENTER: BOSS BAR & EPIC BANNERS ======================== */}
-        <div className="pointer-events-none absolute top-3 left-1/2 flex w-[460px] max-w-[44vw] -translate-x-1/2 flex-col items-center gap-2">
-          {boss && (
-            <div className="w-full rounded-xl border-2 border-rose-500/65 bg-gradient-to-b from-rose-950/90 to-[#120912]/92 px-3.5 py-2 shadow-[0_0_28px_rgba(244,63,94,0.38)] backdrop-blur-md">
+        {/* ======================== TOP-CENTER: TOWN QUICK-NAV / BOSS BAR / BANNERS ======================== */}
+        <div className="pointer-events-none absolute top-3 left-1/2 flex w-[560px] max-w-[54vw] -translate-x-1/2 flex-col items-center gap-2">
+          {/* Sleek Safe Town Hub Quick-Nav Bar */}
+          {isTown && onOpenTownTab && (
+            <div
+              data-testid="town-quick-nav"
+              className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-amber-500/35 bg-[#0b0f1a]/90 px-2.5 py-1.5 shadow-[0_10px_30px_rgba(0,0,0,0.7)] backdrop-blur-md"
+            >
+              <button
+                type="button"
+                data-ui-interactive="true"
+                data-testid="town-nav-portal"
+                onClick={() => onOpenTownTab('portal')}
+                className="cursor-pointer rounded-xl border border-emerald-400/80 bg-gradient-to-b from-emerald-400 to-teal-500 px-3 py-1.5 text-xs font-black text-slate-950 shadow-[0_0_14px_rgba(52,211,153,0.4)] transition hover:brightness-110"
+              >
+                ⚔️ 进入地下城
+              </button>
+              <button
+                type="button"
+                data-ui-interactive="true"
+                data-testid="town-nav-blacksmith"
+                onClick={() => onOpenTownTab('blacksmith')}
+                className="cursor-pointer rounded-xl border border-amber-400/45 bg-amber-500/15 px-2.5 py-1.5 text-xs font-bold text-amber-200 transition hover:bg-amber-500/30"
+              >
+                🔨 无损强化
+              </button>
+              <button
+                type="button"
+                data-ui-interactive="true"
+                data-testid="town-nav-blindbox"
+                onClick={() => onOpenTownTab('blindbox')}
+                className="cursor-pointer rounded-xl border border-fuchsia-400/50 bg-fuchsia-500/15 px-2.5 py-1.5 text-xs font-bold text-fuchsia-200 transition hover:bg-fuchsia-500/30"
+              >
+                🎁 神秘十连盲盒
+              </button>
+              <button
+                type="button"
+                data-ui-interactive="true"
+                data-testid="town-nav-altar"
+                onClick={() => onOpenTownTab('altar')}
+                className="cursor-pointer rounded-xl border border-orange-400/50 bg-orange-500/15 px-2.5 py-1.5 text-xs font-bold text-orange-200 transition hover:bg-orange-500/30"
+              >
+                ✦ 暗金碎片祭坛
+              </button>
+              <button
+                type="button"
+                data-ui-interactive="true"
+                data-testid="town-nav-dragon"
+                onClick={() => onOpenTownTab('dragon')}
+                className="cursor-pointer rounded-xl border border-emerald-400/45 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/30"
+              >
+                🐉 随行小龙
+              </button>
+            </div>
+          )}
+
+          {/* Boss HP Bar (in Dungeon Boss/Elite rooms) */}
+          {boss && boss.tier !== 'dummy' && (
+            <div className="w-[460px] max-w-full rounded-xl border-2 border-rose-500/65 bg-gradient-to-b from-rose-950/90 to-[#120912]/92 px-3.5 py-2 shadow-[0_0_28px_rgba(244,63,94,0.38)] backdrop-blur-md">
               <div className="mb-1 flex items-center justify-between text-xs">
                 <div className="flex items-center gap-1.5 font-black tracking-wide text-amber-200">
                   <span className="text-rose-400">♛</span>
@@ -451,7 +575,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
             </div>
           )}
 
-          {/* Epic Loot Drop Banners */}
+          {/* Epic Loot Drop & Evolution Banners */}
           {snapshot.recentBanners.length > 0 && (
             <div className="flex w-full flex-col items-center gap-1.5">
               {snapshot.recentBanners.slice(-3).map((banner) => {
@@ -484,7 +608,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
 
         {/* ======================== TOP-RIGHT: MINIMAP & PERF TELEMETRY ======================== */}
         <div className="pointer-events-auto absolute top-3 right-3 flex flex-col items-end gap-2">
-          {room && room.gridRooms.length > 0 && (
+          {!isTown && room && room.gridRooms.length > 0 && (
             <MinimapWidget
               rooms={room.gridRooms}
               cleared={room.cleared}
@@ -513,8 +637,23 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
           </div>
         </div>
 
-        {/* ======================== BOTTOM-CENTER: QUICK EQUIP & 3-BUTTON SKILL BAR ======================== */}
+        {/* ======================== BOTTOM-CENTER: STATION PROMPT, QUICK EQUIP & SKILL BAR ======================== */}
         <div className="pointer-events-none absolute bottom-3 left-1/2 flex -translate-x-1/2 flex-col items-center gap-2">
+          {/* In-World Town Station [F] Prompt */}
+          {isTown && nearbyTownStation && onOpenTownTab && (
+            <button
+              type="button"
+              data-ui-interactive="true"
+              onClick={() => onOpenTownTab(nearbyTownStation.tab)}
+              className="pointer-events-auto flex cursor-pointer items-center gap-2 rounded-full border border-cyan-300/80 bg-slate-950/92 px-4 py-1.5 text-xs font-black text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.45)] transition hover:scale-105"
+            >
+              <span className="rounded bg-cyan-400 px-1.5 py-0.5 font-mono text-[11px] text-slate-950">
+                F
+              </span>
+              <span>点击或按 F 打开「{nearbyTownStation.label}」</span>
+            </button>
+          )}
+
           {/* Quick-Equip Upgrade Popup */}
           {showQuickEquip && bestUpgrade && (
             <div
@@ -537,7 +676,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
               </div>
 
               <div className="min-w-[130px] max-w-[200px]">
-                <div className="flex items-center gap-1.5 text-[10px] text-emerald-400 font-bold">
+                <div className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-400">
                   <span>▲ 发现更强装备 (+{formatCompactNumber(bestUpgrade.gain)}战力)</span>
                 </div>
                 <div
@@ -581,12 +720,6 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
               onClick={onTriggerDodge}
               className="group relative flex h-14 w-24 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-xl border border-sky-400/50 bg-slate-900/90 transition hover:border-sky-300"
             >
-              {dodgePct > 0 && (
-                <div
-                  className="absolute inset-x-0 bottom-0 bg-sky-500/20"
-                  style={{ height: `${dodgePct}%` }}
-                />
-              )}
               <span
                 className={`relative z-10 text-[10px] font-bold text-sky-300 transition-opacity ${
                   skills.dodgeCooldown > 0.05 ? 'opacity-0' : 'opacity-100'
@@ -624,12 +757,6 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
               onClick={onTriggerWeaponSkill}
               className="group relative flex h-14 w-28 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-xl border border-cyan-400/55 bg-slate-900/90 px-1.5 transition hover:border-cyan-300"
             >
-              {qPct > 0 && (
-                <div
-                  className="absolute inset-x-0 bottom-0 bg-cyan-500/20"
-                  style={{ height: `${qPct}%` }}
-                />
-              )}
               <div
                 className={`relative z-10 flex items-center gap-1 text-[10px] font-bold text-cyan-300 transition-opacity ${
                   skills.weaponSkillCooldown > 0.05 ? 'opacity-0' : 'opacity-100'
@@ -669,31 +796,39 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
             <button
               type="button"
               data-ui-interactive="true"
+              data-testid="awakening-skill-btn"
               onClick={onTriggerAwakening}
-              className={`relative flex h-16 w-40 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-xl border-2 px-2 transition ${
+              className={`relative flex h-16 w-48 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-xl border-2 px-2.5 transition ${
                 skills.awakeningActive
-                  ? 'darkgold-glow border-amber-300 bg-amber-950/80'
+                  ? 'darkgold-glow bg-amber-950/85'
                   : awakeningReady
-                    ? 'animate-pulse border-amber-400 bg-gradient-to-b from-amber-500/35 to-orange-900/70 shadow-[0_0_22px_rgba(245,158,11,0.6)]'
-                    : 'border-amber-500/35 bg-slate-900/90 hover:border-amber-400/60'
+                    ? 'animate-pulse bg-gradient-to-b from-amber-500/35 to-orange-900/75'
+                    : 'bg-slate-900/90 hover:border-amber-400/70'
               }`}
+              style={{
+                borderColor: awakeningReady ? awakeningAccent : `${awakeningAccent}66`,
+                boxShadow: awakeningReady ? `0 0 24px ${awakeningAccent}88` : undefined,
+              }}
             >
               {/* Glowing Energy Fill Bar */}
               <div
-                className="absolute inset-y-0 left-0 bg-gradient-to-r from-amber-600/45 via-amber-400/55 to-yellow-300/60 transition-[width] duration-150"
-                style={{ width: `${skills.awakeningActive ? 100 : awakeningPct}%` }}
+                className="absolute inset-y-0 left-0 transition-[width] duration-150"
+                style={{
+                  width: `${skills.awakeningActive ? 100 : awakeningPct}%`,
+                  background: `linear-gradient(90deg, ${awakeningAccent}66, ${awakeningAccent}aa, #fde68a99)`,
+                }}
               />
               <span className="relative z-10 text-[10px] font-bold text-amber-200">
-                Space / R · 觉醒爆发
+                Space / R · {awakeningSetMeta ? `${awakeningSetMeta.name}` : '觉醒爆发'}
               </span>
               <span className="relative z-10 max-w-full truncate text-xs font-black text-white drop-shadow">
                 {skills.awakeningName}
               </span>
-              <span className="relative z-10 font-mono text-[10px] font-extrabold text-amber-200">
+              <span className="relative z-10 font-mono text-[10px] font-extrabold text-amber-100">
                 {skills.awakeningActive
-                  ? `爆发中 ${skills.awakeningRemaining.toFixed(1)}s`
+                  ? `★ 爆发中 ${skills.awakeningRemaining.toFixed(1)}s`
                   : awakeningReady
-                    ? '★ 能量已满！立即释放'
+                    ? '★ 能量已满！按 Space 觉醒'
                     : `充能 ${Math.floor(awakeningPct)}%`}
               </span>
             </button>
@@ -701,7 +836,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
 
           {/* Subtle Control Hint Strip */}
           <div className="rounded-full bg-slate-950/65 px-3 py-0.5 text-[10px] text-slate-400 backdrop-blur-sm">
-            WASD 移动 · 左键/J 手动攻击(+10%攻速) · 右键/Shift 闪避 · Q 战技 · Space 觉醒 · B 换装
+            {isTown
+              ? 'WASD 走近主城设施按 F 交互 · 广场木桩可随时测伤蓄满觉醒 · B 换装'
+              : 'WASD 移动 · 左键/J 手动攻击(+10%攻速) · 右键/Shift 闪避 · Q 战技 · Space 觉醒 · B 换装'}
           </div>
         </div>
       </div>

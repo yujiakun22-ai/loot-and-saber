@@ -6,6 +6,8 @@ export {
 
 export { PaperDoll, renderPaperDollPortrait } from './PaperDoll';
 
+export { DragonPetRenderer } from './DragonPetRenderer';
+
 export {
   VfxEngine,
   type OrbitSwordVisualData,
@@ -14,4 +16,8 @@ export {
   type VfxMetrics,
 } from './VfxEngine';
 
-export { DungeonMapRenderer } from './DungeonMap';
+export {
+  DungeonMapRenderer,
+  type TownStationId,
+  type TownStationPoint,
+} from './DungeonMap';

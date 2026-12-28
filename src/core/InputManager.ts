@@ -20,6 +20,7 @@ export interface InputCallbacks {
   onToggleAutoAttack?: () => void;
   onToggleEquipment?: () => void;
   onQuickEquip?: () => void;
+  onInteract?: () => void;
   onEscape?: () => void;
 }
 
@@ -304,6 +305,9 @@ export class InputManager {
         break;
       case 'KeyE':
         this.callbacks.onQuickEquip?.();
+        break;
+      case 'KeyF':
+        this.callbacks.onInteract?.();
         break;
       default:
         break;

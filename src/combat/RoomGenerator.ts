@@ -18,6 +18,59 @@ import { clamp, pickRandom, randRange } from '../utils/math';
 const BOSS_ROOM_WIDTH = 1480;
 const BOSS_ROOM_HEIGHT = 920;
 
+export const TOWN_ROOM_WIDTH = DEFAULT_ROOM_WIDTH;
+export const TOWN_ROOM_HEIGHT = DEFAULT_ROOM_HEIGHT;
+
+export type TownStationId = 'portal' | 'blacksmith' | 'blindbox' | 'altar';
+
+export interface TownStationPoint {
+  id: TownStationId;
+  label: string;
+  x: number;
+  y: number;
+  interactRadius: number;
+  color: number;
+}
+
+/** Interactive station coordinates in the Safe Town Plaza (1360x860) */
+export const TOWN_STATIONS: readonly TownStationPoint[] = [
+  {
+    id: 'portal',
+    label: '地下城传送门',
+    x: 680,
+    y: 150,
+    interactRadius: 125,
+    color: 0x38bdf8,
+  },
+  {
+    id: 'blacksmith',
+    label: '无损强化铁匠铺',
+    x: 245,
+    y: 425,
+    interactRadius: 130,
+    color: 0xfb923c,
+  },
+  {
+    id: 'blindbox',
+    label: '神秘十连盲盒摊',
+    x: 1115,
+    y: 425,
+    interactRadius: 130,
+    color: 0xc084fc,
+  },
+  {
+    id: 'altar',
+    label: '暗金碎片祭坛',
+    x: 325,
+    y: 685,
+    interactRadius: 130,
+    color: 0xf59e0b,
+  },
+] as const;
+
+export const TOWN_HERO_SPAWN: Vec2 = { x: 680, y: 450 };
+export const TOWN_DUMMY_SPAWN: Vec2 = { x: 795, y: 450 };
+
 let nextEnemyUidCounter = 1;
 
 function nextEnemyId(): string {
@@ -160,8 +213,8 @@ export const ENEMY_ARCHETYPE_STATS: Readonly<Record<EnemyType, EnemyArchetypeSta
     goldValue: 70,
   },
   training_dummy: {
-    name: '测伤木桩',
-    radius: 26,
+    name: '真龙测伤木桩',
+    radius: 30,
     baseHp: 999_999,
     baseAttack: 0,
     baseDefense: 0,
@@ -245,6 +298,64 @@ export const ENEMY_ARCHETYPE_STATS: Readonly<Record<EnemyType, EnemyArchetypeSta
   },
 };
 
+/**
+ * Generates the scenic Safe Town Square room with Portal, Blacksmith, Mystery Blind Box,
+ * Dark Gold Shard Altar, and Dragon Training Dummy.
+ */
+export function generateTownRoom(): DungeonRoom {
+  return {
+    id: 'town_plaza',
+    index: 0,
+    gridX: 0,
+    gridY: 0,
+    type: 'town',
+    width: TOWN_ROOM_WIDTH,
+    height: TOWN_ROOM_HEIGHT,
+    cleared: true,
+    visited: true,
+    doors: {},
+    waveCount: 0,
+    currentWave: 0,
+    spawnPoints: [{ ...TOWN_DUMMY_SPAWN }],
+  };
+}
+
+export function createTownTrainingDummy(): EnemyEntity {
+  const base = ENEMY_ARCHETYPE_STATS.training_dummy;
+  return {
+    id: nextEnemyId(),
+    type: 'training_dummy',
+    tier: 'dummy',
+    name: base.name,
+    x: TOWN_DUMMY_SPAWN.x,
+    y: TOWN_DUMMY_SPAWN.y,
+    vx: 0,
+    vy: 0,
+    radius: base.radius,
+    hp: base.baseHp,
+    maxHp: base.baseHp,
+    attack: 0,
+    defense: 0,
+    moveSpeed: 0,
+    attackRange: 0,
+    attackCooldown: 99,
+    attackTimer: 99,
+    facing: -1,
+    angle: Math.PI,
+    hitFlashTimer: 0,
+    knockbackVx: 0,
+    knockbackVy: 0,
+    burnTimer: 0,
+    burnDps: 0,
+    freezeTimer: 0,
+    stunTimer: 0,
+    telegraphTimer: 0,
+    alive: true,
+    xpValue: 0,
+    goldValue: 0,
+  };
+}
+
 function makeSpawnRing(
   width: number,
   height: number,
@@ -268,7 +379,7 @@ function makeSpawnRing(
 }
 
 /**
- * Generates the connected 5-room Phase 1 dungeon layout with a branching treasure room:
+ * Generates the connected 5-room dungeon layout with a branching treasure room:
  * - Room 0 (`start`): light warmup right in front of spawn so action starts in seconds
  * - Room 1 (`combat`): goblin + skeleton mowing waves
  * - Room 2 (`elite`): elite mini-boss + guards, branching north to treasure & east to boss
@@ -383,7 +494,6 @@ export function createEnemyEntity(opts: {
   const chapterMeta = CHAPTER_CONFIG[opts.chapterId];
   const diffMeta = DIFFICULTY_CONFIG[opts.difficulty];
 
-  // Smooth scaling across Chapters 1..5
   const chapterMult = 1 + (chapterMeta.index - 1) * 0.55;
   const tierHpMult =
     opts.tier === 'elite' ? 2.85 : opts.tier === 'boss' ? 1.0 : 1.0;
@@ -470,7 +580,6 @@ function getChapterBossSpec(chapterId: DungeonChapterId): {
 } {
   switch (chapterId) {
     case 'ch1_goblin_mine':
-      // Phase 1 showcase Dragon Lair boss (horned crimson dragon whelp) while Goblin King guards Room 2 Elite!
       return { type: 'boss_crimson_dragon', name: '灭世红莲幼龙' };
     case 'ch2_undead_crypt':
       return { type: 'boss_death_lord', name: '冥界死神领主' };
@@ -534,7 +643,6 @@ export function spawnWaveEnemies(
 
   if (room.type === 'elite') {
     if (waveIndex === 0) {
-      // Showcase Elite Goblin King Lieutenant + necromancer + dragon guards
       enemies.push(
         createEnemyEntity({
           type: 'boss_goblin_king',
@@ -608,7 +716,6 @@ export function spawnWaveEnemies(
   }
 
   if (room.type === 'treasure') {
-    // 3 quick treasure goblin guardians protecting the glittering treasure chest!
     for (let i = 0; i < 3; i++) {
       const angle = (i / 3) * Math.PI * 2;
       enemies.push(
@@ -644,7 +751,6 @@ export function spawnWaveEnemies(
         difficulty,
       }),
     );
-    // Two dragon guard acolytes to fuel cleave & lifesteal during boss opening
     for (let i = 1; i <= 2; i++) {
       const sp = room.spawnPoints[i] ?? {
         x: bossPos.x - 90,

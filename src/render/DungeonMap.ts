@@ -1,4 +1,4 @@
-import { Container, Graphics, Sprite } from 'pixi.js';
+import { Container, Graphics, Sprite, Text } from 'pixi.js';
 import { CHAPTER_CONFIG, RARITY_CONFIG, RARITY_RANK } from '../config/constants';
 import type {
   DungeonChapterId,
@@ -11,6 +11,15 @@ import type {
 } from '../types';
 import { clamp, TWO_PI } from '../utils/math';
 import type { GlowTextureAtlas } from './GlowTextures';
+
+export type TownStationId = 'portal' | 'blacksmith' | 'blindbox' | 'altar';
+
+export interface TownStationPoint {
+  id: TownStationId;
+  x: number;
+  y: number;
+  label?: string;
+}
 
 const WALL_TOP_THICK = 52;
 const WALL_SIDE_THICK = 34;
@@ -51,6 +60,16 @@ interface DoorNode {
   openPortalGlow: Sprite;
   openPortalRing: Sprite;
   openChevronGfx: Graphics;
+}
+
+interface TownStationNode {
+  id: TownStationId;
+  container: Container;
+  floorRing: Sprite;
+  glow: Sprite;
+  spinSprite: Sprite | null;
+  phase: number;
+  baseGlowScale: number;
 }
 
 interface EnemyVisualRig {
@@ -353,12 +372,24 @@ function drawEnemyBody(
     }
 
     case 'training_dummy': {
-      // Town DPS test straw dummy
-      body.moveTo(0, 12 * s).lineTo(0, -24 * s).stroke({ color: 0x78350f, width: 5 * s });
-      body.moveTo(-16 * s, -10 * s).lineTo(16 * s, -10 * s).stroke({ color: 0x78350f, width: 4 * s });
-      body.roundRect(-10 * s, -16 * s, 20 * s, 20 * s, 5 * s).fill({ color: 0xd97706 }).stroke({ color: 0x78350f, width: 2 });
-      body.circle(0, -24 * s, 9 * s).fill({ color: 0xfde68a }).stroke({ color: 0x78350f, width: 2 });
-      flash.roundRect(-11 * s, -32 * s, 22 * s, 38 * s, 6 * s).fill({ color: 0xffffff });
+      // Ornate Dragon-Crested Safe Town Training Dummy (wobbles crisply on hit!)
+      // Stone base pedestal & timber crossbeam
+      body.ellipse(0, 12 * s, 14 * s, 6 * s).fill({ color: 0x475569 }).stroke({ color: 0x1e293b, width: 1.8 });
+      body.moveTo(0, 11 * s).lineTo(0, -26 * s).stroke({ color: 0x78350f, width: 5.5 * s, cap: 'round' });
+      body.moveTo(-19 * s, -12 * s).lineTo(19 * s, -12 * s).stroke({ color: 0x78350f, width: 4.5 * s, cap: 'round' });
+      // Crimson-gold quilted armor torso with golden bullseye target crest
+      body.roundRect(-12 * s, -19 * s, 24 * s, 23 * s, 6 * s)
+        .fill({ color: 0x991b1b })
+        .stroke({ color: 0xfbbf24, width: 2.2 });
+      body.circle(0, -7 * s, 6.5 * s).fill({ color: 0xfef3c7 }).stroke({ color: 0xf59e0b, width: 1.8 });
+      body.circle(0, -7 * s, 3.0 * s).fill({ color: 0xef4444 });
+      // Straw head wearing horned golden dragon-crest practice helmet!
+      body.circle(0, -28 * s, 10 * s).fill({ color: 0xfde68a }).stroke({ color: 0x92400e, width: 1.8 });
+      body.arc(0, -29 * s, 10.6 * s, Math.PI, 0).fill({ color: 0xb45309 }).stroke({ color: 0xfbbf24, width: 1.8 });
+      body.poly([-7 * s, -35 * s, -15 * s, -45 * s, -10 * s, -34 * s]).fill({ color: 0xfde047 });
+      body.poly([7 * s, -35 * s, 15 * s, -45 * s, 10 * s, -34 * s]).fill({ color: 0xfde047 });
+
+      flash.roundRect(-13 * s, -38 * s, 26 * s, 46 * s, 7 * s).fill({ color: 0xffffff });
       break;
     }
 
@@ -427,9 +458,15 @@ function drawLootIcon(g: Graphics, drop: LootDropEntity): void {
       return;
     }
     case 'dragon_chest': {
-      g.roundRect(-11, -8, 22, 16, 3).fill({ color: 0x92400e }).stroke({ color: 0xfbbf24, width: 2.2 });
-      g.roundRect(-11, -2, 22, 4, 1).fill({ color: 0xfbbf24 });
-      g.circle(0, 0, 3).fill({ color: 0xf43f5e });
+      // Glittering Golden Dragon Treasure Chest with horned corner clasps & ruby core!
+      g.roundRect(-14, -10, 28, 20, 4).fill({ color: 0x78350f }).stroke({ color: 0xfbbf24, width: 2.6 });
+      g.roundRect(-14, -10, 28, 8, 3).fill({ color: 0xb45309 }).stroke({ color: 0xfde047, width: 1.6 });
+      g.roundRect(-14, -3, 28, 4.5, 1.5).fill({ color: 0xfbbf24 });
+      // Dragon horn clasps on lid corners
+      g.poly([-12, -9, -18, -16, -9, -11]).fill({ color: 0xfde047 });
+      g.poly([12, -9, 18, -16, 9, -11]).fill({ color: 0xfde047 });
+      // Blazing ruby center lock gem
+      g.poly([0, -5, 4.5, 0, 0, 5, -4.5, 0]).fill({ color: 0xf43f5e }).stroke({ color: 0xffffff, width: 1.3 });
       return;
     }
     case 'item': {
@@ -508,10 +545,13 @@ export class DungeonMapRenderer {
   private readonly treasureGlow: Sprite;
   private readonly torchLayer = new Container();
   private readonly doorLayer = new Container();
+  private readonly townStationLayer = new Container();
   private readonly telegraphLayer = new Container();
 
   private readonly torches: TorchNode[] = [];
   private readonly doors: DoorNode[] = [];
+  private readonly townStations: TownStationNode[] = [];
+  private highlightedTownStationId: TownStationId | null = null;
   private readonly enemiesById = new Map<string, EnemyVisualRig>();
   private readonly activeEnemyIdsScratch = new Set<string>();
   private readonly telegraphsById = new Map<string, TelegraphNode>();
@@ -554,23 +594,34 @@ export class DungeonMapRenderer {
       this.arenaRuneRing,
       this.treasureGlow,
       this.treasureChestGfx,
+      this.townStationLayer,
       this.doorLayer,
       this.torchLayer,
       this.telegraphLayer,
     );
   }
 
-  /** Builds the complete 2.5D stone room floor, walls, torches, doors & center landmark */
-  loadRoom(room: DungeonRoom, chapterId: DungeonChapterId): void {
+  /** Highlights the closest interactive Safe Town Square station ring when the hero walks nearby */
+  setHighlightedTownStation(id: TownStationId | null): void {
+    this.highlightedTownStationId = id;
+  }
+
+  /** Builds the complete 2.5D stone room floor (or Scenic Safe Town Square), walls, torches & landmarks */
+  loadRoom(
+    room: DungeonRoom,
+    chapterId: DungeonChapterId,
+    townStationOverrides?: readonly TownStationPoint[],
+  ): void {
     this.currentRoom = room;
     this.lastChestOpened = Boolean(room.chestOpened);
 
+    const isTown = room.type === 'town';
     const chapter = CHAPTER_CONFIG[chapterId];
     const w = room.width;
     const h = room.height;
-    const floorBase = chapter.floorColor;
-    const wallBase = chapter.wallColor;
-    const accent = chapter.ambientGlowColor;
+    const floorBase = isTown ? 0x2a241f : chapter.floorColor;
+    const wallBase = isTown ? 0x4b3f34 : chapter.wallColor;
+    const accent = isTown ? 0xfbbf24 : chapter.ambientGlowColor;
 
     // Reset dynamic children
     this.clearTorchesAndDoors();
@@ -704,7 +755,9 @@ export class DungeonMapRenderer {
       this.arenaRuneRing.position.set(cx, cy);
       this.arenaRuneRing.tint = 0xc084fc;
       this.arenaRuneRing.scale.set(2.1);
-    } else if (room.type === 'start' || room.type === 'town') {
+    } else if (room.type === 'town') {
+      this.buildTownSquareDecor(w, h, townStationOverrides);
+    } else if (room.type === 'start') {
       d.circle(cx, cy, 74).stroke({ color: 0x38bdf8, width: 2.2, alpha: 0.3 });
       this.arenaRuneGlow.visible = true;
       this.arenaRuneGlow.position.set(cx, cy);
@@ -723,7 +776,13 @@ export class DungeonMapRenderer {
       [w - WALL_SIDE_THICK + 4, h * 0.26],
       [w - WALL_SIDE_THICK + 4, h * 0.74],
     ];
-    const torchColor = chapterId === 'ch2_undead_crypt' ? 0x38bdf8 : chapterId === 'ch4_astral_ruins' ? 0x00f5ff : 0xff922b;
+    const torchColor = isTown
+      ? 0xffb347
+      : chapterId === 'ch2_undead_crypt'
+        ? 0x38bdf8
+        : chapterId === 'ch4_astral_ruins'
+          ? 0x00f5ff
+          : 0xff922b;
 
     for (let i = 0; i < torchPositions.length; i++) {
       const [tx, ty] = torchPositions[i];
@@ -762,6 +821,168 @@ export class DungeonMapRenderer {
     }
 
     this.update(0, 0, room.cleared);
+  }
+
+  private buildTownSquareDecor(
+    w: number,
+    h: number,
+    overrides?: readonly TownStationPoint[],
+  ): void {
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const d = this.roomDecorGfx;
+
+    // Warm royal sandstone plaza walkways & central gilded compass medallion
+    d.roundRect(cx - 56, WALL_TOP_THICK + 20, 112, h - WALL_TOP_THICK - WALL_BOTTOM_THICK - 40, 10)
+      .fill({ color: 0x3b2d22, alpha: 0.78 })
+      .stroke({ color: 0xb45309, width: 2, alpha: 0.55 });
+    d.roundRect(WALL_SIDE_THICK + 30, cy - 48, w - WALL_SIDE_THICK * 2 - 60, 96, 10)
+      .fill({ color: 0x3b2d22, alpha: 0.78 })
+      .stroke({ color: 0xb45309, width: 2, alpha: 0.55 });
+
+    // Central golden sun-compass courtyard mosaic
+    d.circle(cx, cy, 108).fill({ color: 0x362b22 }).stroke({ color: 0xf59e0b, width: 3, alpha: 0.55 });
+    d.circle(cx, cy, 78).stroke({ color: 0xfde047, width: 1.8, alpha: 0.42 });
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * TWO_PI;
+      d.moveTo(cx + Math.cos(a) * 30, cy + Math.sin(a) * 30)
+        .lineTo(cx + Math.cos(a) * 102, cy + Math.sin(a) * 102)
+        .stroke({ color: 0xf59e0b, width: 1.8, alpha: 0.35 });
+    }
+    this.arenaRuneGlow.visible = true;
+    this.arenaRuneGlow.position.set(cx, cy);
+    this.arenaRuneGlow.tint = 0xfbbf24;
+    this.arenaRuneGlow.scale.set(1.65);
+
+    const defaults: TownStationPoint[] = [
+      { id: 'portal', x: Math.round(w * 0.5), y: 142, label: '⚔️ 地下城传送门 [F]' },
+      { id: 'blacksmith', x: Math.round(w * 0.2), y: Math.round(h * 0.48), label: '🔨 无损强化铁匠 [F]' },
+      { id: 'blindbox', x: Math.round(w * 0.8), y: Math.round(h * 0.48), label: '🎁 神秘十连盲盒 [F]' },
+      { id: 'altar', x: Math.round(w * 0.24), y: Math.round(h * 0.78), label: '✦ 暗金碎片祭坛 [F]' },
+    ];
+
+    const stationList: TownStationPoint[] = overrides && overrides.length > 0
+      ? overrides.map((st) => {
+          const fallback = defaults.find((x) => x.id === st.id);
+          return {
+            id: st.id,
+            x: st.x,
+            y: st.y,
+            label: st.label ?? fallback?.label ?? st.id,
+          };
+        })
+      : defaults;
+
+    for (let i = 0; i < stationList.length; i++) {
+      const st = stationList[i];
+      const container = new Container();
+      container.position.set(st.x, st.y);
+
+      const themeColor =
+        st.id === 'portal'
+          ? 0x38bdf8
+          : st.id === 'blacksmith'
+            ? 0xff7a1a
+            : st.id === 'blindbox'
+              ? 0xfbbf24
+              : 0xf59e0b;
+
+      const floorRing = new Sprite(this.atlas.ringGlow);
+      floorRing.anchor.set(0.5);
+      floorRing.blendMode = 'add';
+      floorRing.tint = themeColor;
+      floorRing.position.set(0, 14);
+      floorRing.scale.set(1.12, 0.58);
+
+      const glow = new Sprite(this.atlas.softGlow);
+      glow.anchor.set(0.5);
+      glow.blendMode = 'add';
+      glow.tint = themeColor;
+      glow.position.set(0, -10);
+      const baseGlowScale = st.id === 'portal' ? 1.6 : 1.15;
+      glow.scale.set(baseGlowScale);
+
+      let spinSprite: Sprite | null = null;
+      const prop = new Graphics();
+
+      if (st.id === 'portal') {
+        // Towering ancient Dungeon Portal Gate arch + swirling vortex!
+        prop.roundRect(-52, -52, 16, 66, 4).fill({ color: 0x475569 }).stroke({ color: 0x94a3b8, width: 2 });
+        prop.roundRect(36, -52, 16, 66, 4).fill({ color: 0x475569 }).stroke({ color: 0x94a3b8, width: 2 });
+        prop.roundRect(-58, -64, 116, 18, 6).fill({ color: 0x334155 }).stroke({ color: 0x38bdf8, width: 2.2 });
+        prop.ellipse(0, -16, 36, 34).fill({ color: 0x0c4a6e, alpha: 0.82 }).stroke({ color: 0x38bdf8, width: 3 });
+
+        spinSprite = new Sprite(this.atlas.ringGlow);
+        spinSprite.anchor.set(0.5);
+        spinSprite.blendMode = 'add';
+        spinSprite.tint = 0x00f5ff;
+        spinSprite.position.set(0, -16);
+        spinSprite.scale.set(0.7);
+      } else if (st.id === 'blacksmith') {
+        // Molten stone forge hearth + dark-iron anvil!
+        prop.roundRect(-42, -40, 84, 34, 6).fill({ color: 0x334155 }).stroke({ color: 0x64748b, width: 2 });
+        prop.ellipse(0, -24, 24, 11).fill({ color: 0xff5a1f }).stroke({ color: 0xfde047, width: 2 });
+        // Iron anvil in foreground
+        prop.poly([-24, 2, 24, 2, 18, 12, -18, 12]).fill({ color: 0x1e293b }).stroke({ color: 0x94a3b8, width: 1.8 });
+        prop.poly([-30, -8, 28, -8, 36, -14, -22, -14]).fill({ color: 0x475569 }).stroke({ color: 0xcbd5e1, width: 1.8 });
+        prop.roundRect(-14, -8, 28, 11, 2).fill({ color: 0x334155 });
+      } else if (st.id === 'blindbox') {
+        // Ornate Mystery Blacksmith Blind-Box Merchant Stall + glittering golden chests!
+        prop.roundRect(-46, -12, 92, 28, 6).fill({ color: 0x5c2b1c }).stroke({ color: 0xfbbf24, width: 2.4 });
+        // Crimson & gold striped canopy
+        prop.poly([-52, -32, 52, -32, 46, -54, -46, -54]).fill({ color: 0x991b1b }).stroke({ color: 0xfbbf24, width: 2.4 });
+        for (let sx = -32; sx <= 32; sx += 16) {
+          prop.rect(sx - 4, -52, 8, 20).fill({ color: 0xfbbf24, alpha: 0.72 });
+        }
+        // Glittering mini blind-box treasure chest on counter
+        prop.roundRect(-14, -22, 28, 18, 3).fill({ color: 0x92400e }).stroke({ color: 0xfde047, width: 2.2 });
+        prop.circle(0, -13, 3.8).fill({ color: 0xc084fc });
+      } else {
+        // Dark Gold Shard Altar with levitating radiant darkgold crystal!
+        prop.circle(0, 0, 34).fill({ color: 0x291811 }).stroke({ color: 0xf59e0b, width: 2.6 });
+        prop.circle(0, 0, 22).fill({ color: 0x451a03 }).stroke({ color: 0xfde047, width: 1.8 });
+        prop.poly([0, -40, 12, -20, 6, -4, -6, -4, -12, -20])
+          .fill({ color: 0xf59e0b })
+          .stroke({ color: 0xfef08a, width: 2 });
+        prop.poly([0, -34, 6, -20, 0, -9, -6, -20]).fill({ color: 0xfef3c7 });
+
+        spinSprite = new Sprite(this.atlas.star);
+        spinSprite.anchor.set(0.5);
+        spinSprite.blendMode = 'add';
+        spinSprite.tint = 0xfde047;
+        spinSprite.position.set(0, -22);
+        spinSprite.scale.set(0.45);
+      }
+
+      // Single static PixiJS Text label built once on room load (ZERO per-frame redraws!)
+      const labelNode = new Text({
+        text: st.label ?? st.id,
+        style: {
+          fontFamily: 'system-ui, "Microsoft YaHei", "PingFang SC", sans-serif',
+          fontSize: 14,
+          fontWeight: '800',
+          fill: st.id === 'portal' ? 0x7dd3fc : 0xfde68a,
+          stroke: { color: 0x090b12, width: 4, join: 'round' },
+        },
+      });
+      labelNode.anchor.set(0.5);
+      labelNode.position.set(0, st.id === 'portal' ? -80 : -68);
+
+      container.addChild(floorRing, glow, prop);
+      if (spinSprite) container.addChild(spinSprite);
+      container.addChild(labelNode);
+      this.townStationLayer.addChild(container);
+
+      this.townStations.push({
+        id: st.id,
+        container,
+        floorRing,
+        glow,
+        spinSprite,
+        phase: i * 1.4,
+        baseGlowScale,
+      });
+    }
   }
 
   private redrawTreasureChest(cx: number, cy: number, opened: boolean): void {
@@ -885,17 +1106,31 @@ export class DungeonMapRenderer {
       const isMoving = speed > 10;
       const phaseOffset = (e.id.charCodeAt(e.id.length - 1) || 0) * 0.7;
 
-      // Facing + walk hop / slime squash-and-stretch
-      rig.bodyRoot.scale.x = e.facing;
-      if (e.type === 'slime') {
-        const hop = Math.abs(Math.sin(elapsedSec * 7.5 + phaseOffset));
-        rig.bodyRoot.y = -hop * (isMoving ? 9 : 4);
-        rig.bodyRoot.scale.y = 0.88 + hop * 0.24;
-        rig.bodyRoot.scale.x = e.facing * (1.12 - hop * 0.16);
-      } else {
-        const bob = isMoving ? Math.abs(Math.sin(elapsedSec * 10 + phaseOffset)) * 4.5 : Math.sin(elapsedSec * 3.5 + phaseOffset) * 1.4;
-        rig.bodyRoot.y = -bob;
+      // Facing + walk hop / slime squash-and-stretch / training dummy impact wobble!
+      if (e.type === 'training_dummy') {
+        rig.bodyRoot.scale.x = 1;
         rig.bodyRoot.scale.y = 1;
+        rig.bodyRoot.y = 0;
+        if (e.hitFlashTimer > 0) {
+          // Springy damped wobble oscillation when struck!
+          const wobble = Math.sin(elapsedSec * 52) * clamp(e.hitFlashTimer * 2.2, 0.05, 0.28);
+          rig.bodyRoot.rotation = wobble;
+        } else {
+          rig.bodyRoot.rotation = 0;
+        }
+      } else {
+        rig.bodyRoot.rotation = 0;
+        rig.bodyRoot.scale.x = e.facing;
+        if (e.type === 'slime') {
+          const hop = Math.abs(Math.sin(elapsedSec * 7.5 + phaseOffset));
+          rig.bodyRoot.y = -hop * (isMoving ? 9 : 4);
+          rig.bodyRoot.scale.y = 0.88 + hop * 0.24;
+          rig.bodyRoot.scale.x = e.facing * (1.12 - hop * 0.16);
+        } else {
+          const bob = isMoving ? Math.abs(Math.sin(elapsedSec * 10 + phaseOffset)) * 4.5 : Math.sin(elapsedSec * 3.5 + phaseOffset) * 1.4;
+          rig.bodyRoot.y = -bob;
+          rig.bodyRoot.scale.y = 1;
+        }
       }
 
       // Flapping boss crimson dragon wings!
@@ -1196,7 +1431,8 @@ export class DungeonMapRenderer {
         ? 40
         : Math.max(16, cfg.beamWidth);
     const hasBeam = targetHeight > 0;
-    const isDualColor = drop.rarity === 'darkgold' || drop.rarity === 'red' || drop.kind === 'darkgold_shard';
+    const isSpecialGolden = drop.kind === 'darkgold_shard' || drop.kind === 'dragon_chest';
+    const isDualColor = drop.rarity === 'darkgold' || drop.rarity === 'red' || isSpecialGolden;
 
     const shadow = new Graphics();
     shadow.ellipse(0, 2, 11, 5).fill({ color: 0x05070e, alpha: 0.55 });
@@ -1204,45 +1440,45 @@ export class DungeonMapRenderer {
     const groundHalo = new Sprite(this.atlas.softGlow);
     groundHalo.anchor.set(0.5);
     groundHalo.blendMode = 'add';
-    groundHalo.tint = drop.kind === 'health_orb' ? 0xf43f5e : drop.kind === 'gold' ? 0xfbbf24 : cfg.colorInt;
+    groundHalo.tint = drop.kind === 'health_orb' ? 0xf43f5e : drop.kind === 'gold' || isSpecialGolden ? 0xfbbf24 : cfg.colorInt;
     groundHalo.scale.set(hasBeam ? 0.52 : 0.26, hasBeam ? 0.24 : 0.14);
     groundHalo.visible = hasBeam || drop.kind === 'health_orb' || drop.kind === 'gold';
 
     const groundRing = new Sprite(this.atlas.ringGlow);
     groundRing.anchor.set(0.5);
     groundRing.blendMode = 'add';
-    groundRing.tint = cfg.colorInt;
-    groundRing.visible = hasBeam && rank >= RARITY_RANK.orange;
+    groundRing.tint = isSpecialGolden ? 0xfbbf24 : cfg.colorInt;
+    groundRing.visible = hasBeam && (rank >= RARITY_RANK.orange || isSpecialGolden);
 
     // 3-layer vertical additive light pillar (`beamGrad` bottom-anchored)
     const beamOuter = new Sprite(this.atlas.beamGrad);
     beamOuter.anchor.set(0.5, 1.0);
     beamOuter.blendMode = 'add';
     beamOuter.tint =
-      drop.rarity === 'darkgold' || drop.kind === 'darkgold_shard'
+      drop.rarity === 'darkgold' || isSpecialGolden
         ? 0xff4500
         : drop.rarity === 'red'
           ? 0xbe123c
           : cfg.colorInt;
-    beamOuter.visible = hasBeam && rank >= RARITY_RANK.orange;
+    beamOuter.visible = hasBeam && (rank >= RARITY_RANK.orange || isSpecialGolden);
 
     const beamMain = new Sprite(this.atlas.beamGrad);
     beamMain.anchor.set(0.5, 1.0);
     beamMain.blendMode = 'add';
-    beamMain.tint = cfg.colorInt;
+    beamMain.tint = isSpecialGolden ? 0xf59e0b : cfg.colorInt;
     beamMain.visible = hasBeam;
 
     const beamCore = new Sprite(this.atlas.beamGrad);
     beamCore.anchor.set(0.5, 1.0);
     beamCore.blendMode = 'add';
-    beamCore.tint = drop.rarity === 'darkgold' ? 0xfef3c7 : 0xffffff;
-    beamCore.visible = hasBeam && rank >= RARITY_RANK.purple;
+    beamCore.tint = drop.rarity === 'darkgold' || isSpecialGolden ? 0xfef3c7 : 0xffffff;
+    beamCore.visible = hasBeam && (rank >= RARITY_RANK.purple || isSpecialGolden);
 
     const starFlare = new Sprite(this.atlas.star);
     starFlare.anchor.set(0.5);
     starFlare.blendMode = 'add';
-    starFlare.tint = drop.rarity === 'darkgold' ? 0xfde047 : 0xffffff;
-    starFlare.visible = hasBeam && rank >= RARITY_RANK.red;
+    starFlare.tint = drop.rarity === 'darkgold' || isSpecialGolden ? 0xfde047 : 0xffffff;
+    starFlare.visible = hasBeam && (rank >= RARITY_RANK.red || isSpecialGolden);
 
     const iconContainer = new Container();
     const iconGfx = new Graphics();
@@ -1313,6 +1549,24 @@ export class DungeonMapRenderer {
       this.treasureGlow.alpha = opened ? 0.16 : 0.42 + 0.16 * Math.sin(elapsedSec * 4);
     }
 
+    // Animate Safe Town Square interactive station rings & glowing portals/forges
+    for (let i = 0; i < this.townStations.length; i++) {
+      const st = this.townStations[i];
+      const highlighted = this.highlightedTownStationId === st.id;
+      const pulse = 0.92 + 0.12 * Math.sin(elapsedSec * 4.2 + st.phase);
+      const boost = highlighted ? 1.26 : 1.0;
+
+      st.floorRing.scale.set(1.12 * pulse * boost, 0.58 * pulse * boost);
+      st.floorRing.alpha = (highlighted ? 0.96 : 0.62) * pulse;
+      st.glow.scale.set(st.baseGlowScale * pulse * (highlighted ? 1.15 : 1));
+      st.glow.alpha = (highlighted ? 0.68 : 0.44) * pulse;
+
+      if (st.spinSprite) {
+        st.spinSprite.rotation = elapsedSec * (st.id === 'portal' ? 1.6 : 2.1);
+        st.spinSprite.alpha = 0.72 + 0.22 * Math.sin(elapsedSec * 5 + st.phase);
+      }
+    }
+
     // Animate room doors: red sealed bars vs radiant cyan/gold open portals
     for (let i = 0; i < this.doors.length; i++) {
       const door = this.doors[i];
@@ -1339,8 +1593,10 @@ export class DungeonMapRenderer {
   private clearTorchesAndDoors(): void {
     this.torchLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
     this.doorLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+    this.townStationLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
     this.torches.length = 0;
     this.doors.length = 0;
+    this.townStations.length = 0;
   }
 
   destroy(): void {

@@ -34,6 +34,8 @@ export interface EquipmentModalProps {
   onEquipBestAll: () => void;
   onSalvageItem: (uid: string) => void;
   onSalvageBelowRarity: (maxRarity: RarityTier) => void;
+  onFeedItemToDragon?: (uid: string) => void;
+  onFeedDragonJunk?: (maxRarity: RarityTier) => void;
   onSetAutoFilterRarity: (rarity: RarityTier | null) => void;
 }
 
@@ -70,6 +72,8 @@ export const EquipmentModal: React.FC<EquipmentModalProps> = React.memo(
     onEquipBestAll,
     onSalvageItem,
     onSalvageBelowRarity,
+    onFeedItemToDragon,
+    onFeedDragonJunk,
     onSetAutoFilterRarity,
   }) => {
     const portraitCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -430,6 +434,17 @@ export const EquipmentModal: React.FC<EquipmentModalProps> = React.memo(
                     🔥 一键分解(≤{RARITY_CONFIG[salvageCutoff].label})
                   </button>
 
+                  {onFeedDragonJunk && (
+                    <button
+                      type="button"
+                      data-ui-interactive="true"
+                      onClick={() => onFeedDragonJunk(salvageCutoff)}
+                      className="cursor-pointer rounded-lg border border-cyan-400/55 bg-cyan-500/20 px-3 py-1.5 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/30"
+                    >
+                      🐉 喂小龙(≤{RARITY_CONFIG[salvageCutoff].label})
+                    </button>
+                  )}
+
                   <select
                     data-ui-interactive="true"
                     aria-label="自动过滤品质"
@@ -475,7 +490,11 @@ export const EquipmentModal: React.FC<EquipmentModalProps> = React.memo(
                       onClick={() => onEquipItem(item.uid)}
                       onContextMenu={(e) => {
                         e.preventDefault();
-                        onSalvageItem(item.uid);
+                        if (e.shiftKey && onFeedItemToDragon) {
+                          onFeedItemToDragon(item.uid);
+                        } else {
+                          onSalvageItem(item.uid);
+                        }
                       }}
                       onMouseEnter={(e) => handleEnterItem(e, item, false)}
                       onMouseLeave={() => setHovered(null)}
@@ -514,7 +533,7 @@ export const EquipmentModal: React.FC<EquipmentModalProps> = React.memo(
               </div>
 
               <div className="flex items-center justify-between text-[11px] text-slate-400">
-                <span>提示：左键点击背包物品立即穿戴 · 右键快速分解为强化粉尘与金币</span>
+                <span>提示：左键点击立即穿戴 · 右键分解 · Shift+右键喂小龙加速进化</span>
                 <span className="text-emerald-400">▲ 战力提升</span>
               </div>
             </div>
@@ -533,7 +552,11 @@ export const EquipmentModal: React.FC<EquipmentModalProps> = React.memo(
               slotEnhancement={snapshot.enhancements[hovered.item.slot]}
               activeSets={snapshot.playerStats.activeSets}
               isEquipped={hovered.isEquipped}
-              hintText={hovered.isEquipped ? '点击卸下该装备' : '左键穿戴 · 右键分解'}
+              hintText={
+                hovered.isEquipped
+                  ? '点击卸下该装备'
+                  : '左键穿戴 · 右键分解 · Shift+右键喂小龙'
+              }
             />
 
             {/* Side-by-side Equipped Comparison Card when hovering a bag item */}

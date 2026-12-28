@@ -5,7 +5,6 @@ import {
   DIFFICULTY_CONFIG,
   DODGE_COOLDOWN_SEC,
   DODGE_IFRAME_SEC,
-  DRAGON_STAGE_NAMES,
   EQUIP_SLOTS,
   HITSTOP_DURATION_SEC,
   INVENTORY_CAPACITY,
@@ -20,11 +19,23 @@ import {
   WEAPON_ARCHETYPE_META,
 } from '../config/constants';
 import {
+  DARKGOLD_SET_DEFINITIONS,
+  DRAGON_STAGE_SPECS,
   calculatePlayerStats,
+  craftDarkGoldSetPiece,
   createDefaultEnhancements,
   createStarterInventory,
   createStarterLoadout,
   generateItem,
+  getBlindBoxCost,
+  getDarkGoldCraftCost,
+  getDragonStageForLevel,
+  getItemDragonXp,
+  getItemSalvageShards,
+  getPrimaryAwakeningSet,
+  getSlotEnhanceCost,
+  rollBlindBox,
+  type BlindBoxRollResult,
 } from '../loot';
 import type {
   ActiveSetBonus,
@@ -32,6 +43,7 @@ import type {
   DarkGoldSetId,
   DifficultyId,
   DragonPetState,
+  DragonStage,
   DungeonChapterId,
   DungeonRoom,
   EnemyEntity,
@@ -68,7 +80,17 @@ import {
   randInt,
   randRange,
 } from '../utils/math';
-import { createEnemyEntity, generatePhase1Dungeon, spawnWaveEnemies } from './RoomGenerator';
+import {
+  TOWN_HERO_SPAWN,
+  TOWN_STATIONS,
+  createEnemyEntity,
+  createTownTrainingDummy,
+  generatePhase1Dungeon,
+  generateTownRoom,
+  spawnWaveEnemies,
+  type TownStationId,
+  type TownStationPoint,
+} from './RoomGenerator';
 
 export type ProjectileStyle = 'wave' | 'fireball' | 'sword' | 'arrow' | 'orb';
 
@@ -90,6 +112,7 @@ export interface ProjectileEntity {
   maxAge: number;
   fromEnemy?: boolean;
   explosiveRadius?: number;
+  bouncesRemaining?: number;
   hitIds?: Set<string>;
 }
 
@@ -98,6 +121,30 @@ export interface OrbitSwordState {
   y: number;
   angle: number;
   color: number;
+}
+
+export interface EnhanceSlotResult {
+  upgraded: number;
+  newLevel: number;
+  spentGold: number;
+  spentDust: number;
+}
+
+export interface FeedDragonResult {
+  count: number;
+  xpGained: number;
+  evolved: boolean;
+  newStage: DragonStage;
+}
+
+export interface Phase2DemoKitOptions {
+  setId?: DarkGoldSetId;
+  dragonStage?: DragonStage;
+  gold?: number;
+  dust?: number;
+  shards?: number;
+  fillAwakening?: boolean;
+  equipSet?: boolean;
 }
 
 export type CombatEvent =
@@ -177,6 +224,41 @@ export type CombatEvent =
       setId: DarkGoldSetId | null;
     }
   | {
+      type: 'set_awakening_vfx';
+      setId: DarkGoldSetId | null;
+      x: number;
+      y: number;
+      angle: number;
+      roomW: number;
+      roomH: number;
+      durationSec: number;
+    }
+  | {
+      type: 'dragon_breath';
+      x: number;
+      y: number;
+      angle: number;
+      stage: DragonStage;
+    }
+  | {
+      type: 'dragon_evolved';
+      x: number;
+      y: number;
+      stage: DragonStage;
+      name: string;
+    }
+  | {
+      type: 'blindbox_opened';
+      items: ItemInstance[];
+      triggeredPity: boolean;
+      count: 1 | 10;
+    }
+  | {
+      type: 'slot_enhanced';
+      slot: EquipSlot;
+      newLevel: number;
+    }
+  | {
       type: 'screen_shake';
       intensity: number;
       duration: number;
@@ -234,6 +316,8 @@ export interface PlayerRuntimeState {
   bladeScale: number;
   bloodBladeStacks: number;
   whirlwindRemaining: number;
+  mode: GameMode;
+  nearbyTownStation: TownStationId | null;
   equipment: EquipmentLoadout;
   enhancements: SlotEnhancements;
   stats: PlayerStats;
@@ -295,11 +379,11 @@ function getEntryPosition(room: DungeonRoom, fromDir: RoomDirection): Vec2 {
 }
 
 /**
- * Pure TypeScript 60FPS ARPG Combat, Loot, Trigger-Affix & Room Progression Engine.
- * Zero PixiJS or DOM dependencies — emits structured CombatEvents consumed by GameEngine.
+ * Pure TypeScript 60FPS ARPG Combat, Town Hub, 6 Dark Gold Sets, 4-Stage Dragon Pet,
+ * Loot & Room Progression Engine. Zero PixiJS or DOM dependencies.
  */
 export class CombatSimulation {
-  private mode: GameMode = 'dungeon';
+  private mode: GameMode = 'town';
   private paused = false;
   private chapterId: DungeonChapterId = 'ch1_goblin_mine';
   private difficulty: DifficultyId = 'normal';
@@ -318,9 +402,9 @@ export class CombatSimulation {
   private enhancements: SlotEnhancements = createDefaultEnhancements();
   private inventory: ItemInstance[] = createStarterInventory();
   private stats: PlayerStats;
-  private gold = 120;
-  private dust = 15;
-  private darkGoldShards = 0;
+  private gold = 480;
+  private dust = 30;
+  private darkGoldShards = 4;
   private chapterSigils: Partial<Record<DungeonChapterId, number>> = {};
   private gamblePity = 0;
 
@@ -330,8 +414,8 @@ export class CombatSimulation {
   private autoFilterRarity: RarityTier | null = null;
 
   // Player runtime kinematics & status
-  private playerX = 240;
-  private playerY = 430;
+  private playerX = TOWN_HERO_SPAWN.x;
+  private playerY = TOWN_HERO_SPAWN.y;
   private playerVx = 0;
   private playerVy = 0;
   private facing: 1 | -1 = 1;
@@ -358,16 +442,19 @@ export class CombatSimulation {
   private bowBarrageTickTimer = 0;
 
   // Awakening state
-  private awakeningEnergy = 45;
+  private awakeningEnergy = 55;
   private awakeningActive = false;
   private awakeningRemaining = 0;
   private awakeningTickTimer = 0;
+  private activeAwakeningSetId: DarkGoldSetId | null = null;
 
-  // Trigger affix internal cooldowns & stacks
+  // Trigger affix & set proc internal cooldowns
   private icdChainLightning = 0;
   private icdMeteor = 0;
   private icdFrostNova = 0;
   private icdAfterimage = 0;
+  private icdLotusCrit = 0;
+  private lotusWheelTimer = 2.0;
   private bloodBladeStacks = 0;
   private bloodBladeDecayTimer = 0;
   private footprintTimer = 0;
@@ -375,24 +462,24 @@ export class CombatSimulation {
   private orbitHitTimers = new Map<string, number>();
   private orbitSwords: OrbitSwordState[] = [];
 
-  // Companion dragon pet
+  // 4-Stage Evolving Dragon Companion Pet
   private dragonPet: DragonPetState = {
     stage: 1,
-    name: DRAGON_STAGE_NAMES[1],
+    name: DRAGON_STAGE_SPECS[1].name,
     level: 1,
     xp: 0,
-    xpToNext: 120,
-    x: 190,
-    y: 390,
+    xpToNext: 100,
+    x: TOWN_HERO_SPAWN.x - 54,
+    y: TOWN_HERO_SPAWN.y - 38,
     targetLootId: null,
-    breathCooldown: 4.8,
-    breathTimer: 2.2,
-    magicFindBonus: 0.05,
-    damageAuraBonus: 0.05,
-    autoLootRadius: 210,
+    breathCooldown: DRAGON_STAGE_SPECS[1].breathCooldown,
+    breathTimer: 2.6,
+    magicFindBonus: DRAGON_STAGE_SPECS[1].magicFindBonus,
+    damageAuraBonus: DRAGON_STAGE_SPECS[1].damageAuraBonus,
+    autoLootRadius: DRAGON_STAGE_SPECS[1].autoLootRadius,
   };
 
-  // Dungeon rooms, entities & event queue
+  // Dungeon / Town rooms, entities & event queue
   private rooms: DungeonRoom[] = [];
   private currentRoomIndex = 0;
   private roomLootArchive = new Map<string, LootDropEntity[]>();
@@ -416,11 +503,16 @@ export class CombatSimulation {
   constructor(
     chapterId: DungeonChapterId = 'ch1_goblin_mine',
     difficulty: DifficultyId = 'normal',
+    initialMode: 'town' | 'dungeon' = 'town',
   ) {
     this.chapterId = chapterId;
     this.difficulty = difficulty;
     this.stats = this.recomputeStats(true);
-    this.restartDungeon(chapterId, difficulty);
+    if (initialMode === 'dungeon') {
+      this.enterDungeon(chapterId, difficulty);
+    } else {
+      this.enterTown(true);
+    }
   }
 
   /* ==========================================================================
@@ -458,6 +550,27 @@ export class CombatSimulation {
     return this.lootDrops;
   }
 
+  public getDragonPet(): DragonPetState {
+    return { ...this.dragonPet };
+  }
+
+  public getNearbyTownStation(
+    customStations: readonly TownStationPoint[] = TOWN_STATIONS,
+  ): TownStationId | null {
+    if (this.mode !== 'town') return null;
+    let best: TownStationId | null = null;
+    let bestD = Infinity;
+    for (let i = 0; i < customStations.length; i++) {
+      const st = customStations[i];
+      const d = dist(this.playerX, this.playerY, st.x, st.y);
+      if (d <= st.interactRadius && d < bestD) {
+        bestD = d;
+        best = st.id;
+      }
+    }
+    return best;
+  }
+
   public getPlayerState(): PlayerRuntimeState {
     return {
       x: this.playerX,
@@ -481,6 +594,8 @@ export class CombatSimulation {
       bladeScale: this.getBladeScale(),
       bloodBladeStacks: this.bloodBladeStacks,
       whirlwindRemaining: this.whirlwindRemaining,
+      mode: this.mode,
+      nearbyTownStation: this.getNearbyTownStation(),
       equipment: this.equipment,
       enhancements: this.enhancements,
       stats: this.stats,
@@ -488,7 +603,7 @@ export class CombatSimulation {
   }
 
   /* ==========================================================================
-   * PLAYER ACTIONS, INVENTORY & DUNGEON CONTROLS
+   * SCENE TRANSITIONS: SAFE TOWN HUB <-> DUNGEON
    * ========================================================================== */
 
   public setPaused(paused: boolean): void {
@@ -507,10 +622,69 @@ export class CombatSimulation {
     this.autoFilterRarity = rarity;
   }
 
-  public restartDungeon(
+  /**
+   * Returns safely to Town Plaza while preserving 100% of equipment, inventory,
+   * enhancements, gold, dust, darkgold shards, and dragon companion progression.
+   */
+  public enterTown(isInitialBoot = false): void {
+    const wasDungeon = !isInitialBoot && this.mode !== 'town';
+    this.collectAllActiveLoot();
+
+    this.mode = 'town';
+    this.rooms = [generateTownRoom()];
+    this.currentRoomIndex = 0;
+    this.roomLootArchive.clear();
+    this.projectiles = [];
+    this.lootDrops = [];
+    this.orbitHitTimers.clear();
+    this.dpsLedger = [];
+    this.peakDps = 0;
+    this.totalHits = 0;
+    this.bloodBladeStacks = 0;
+    this.whirlwindRemaining = 0;
+    this.bowBarrageRemaining = 0;
+    this.awakeningActive = false;
+    this.awakeningRemaining = 0;
+    this.activeAwakeningSetId = null;
+    this.dodgeCooldown = 0;
+    this.dodgeTimer = 0;
+    this.weaponSkillCooldown = 0;
+    this.invulnerableTimer = 0.4;
+
+    this.stats = this.recomputeStats(true);
+    this.hp = this.stats.maxHp;
+    this.shield = this.maxShield;
+
+    this.playerX = TOWN_HERO_SPAWN.x;
+    this.playerY = TOWN_HERO_SPAWN.y;
+    this.facing = 1;
+    this.aimAngle = 0;
+    this.dragonPet.x = this.playerX - 58;
+    this.dragonPet.y = this.playerY - 40;
+
+    // Spawn the sturdy Dragon Training Dummy right in front of the hero for instant DPS & Ultimate testing!
+    this.enemies = [createTownTrainingDummy()];
+
+    const townRoom = this.rooms[0];
+    this.events.push({
+      type: 'room_changed',
+      roomId: townRoom.id,
+      roomIndex: 0,
+      roomType: 'town',
+      chapterId: this.chapterId,
+    });
+    this.emitLoadoutChanged();
+
+    if (wasDungeon) {
+      this.pushBanner('安全返回主城，战利品 100% 保留！', 'orange');
+    }
+  }
+
+  public enterDungeon(
     chapterId: DungeonChapterId = this.chapterId,
     difficulty: DifficultyId = this.difficulty,
   ): void {
+    this.collectAllActiveLoot();
     this.chapterId = chapterId;
     this.difficulty = difficulty;
     this.mode = 'dungeon';
@@ -535,6 +709,7 @@ export class CombatSimulation {
     this.bowBarrageRemaining = 0;
     this.awakeningActive = false;
     this.awakeningRemaining = 0;
+    this.activeAwakeningSetId = null;
     this.awakeningEnergy = Math.max(this.awakeningEnergy, 45);
     this.dodgeCooldown = 0;
     this.dodgeTimer = 0;
@@ -553,7 +728,265 @@ export class CombatSimulation {
 
     this.enterRoom(0, null, true);
     this.emitLoadoutChanged();
+    const chMeta = CHAPTER_CONFIG[chapterId];
+    const diffMeta = DIFFICULTY_CONFIG[difficulty];
+    this.pushBanner(`踏入【${chMeta.name} · ${diffMeta.label}】！`, 'purple');
   }
+
+  public restartDungeon(
+    chapterId: DungeonChapterId = this.chapterId,
+    difficulty: DifficultyId = this.difficulty,
+  ): void {
+    this.enterDungeon(chapterId, difficulty);
+  }
+
+  /* ==========================================================================
+   * TOWN ECONOMY ACTIONS (Lossless Enhance, 10x Blind Box, Shard Altar, Dragon Feed)
+   * ========================================================================== */
+
+  public enhanceSlot(slot: EquipSlot, times: 1 | 5 = 1): EnhanceSlotResult {
+    let upgraded = 0;
+    let spentGold = 0;
+    let spentDust = 0;
+
+    for (let i = 0; i < times; i++) {
+      const currentLvl = this.enhancements[slot] ?? 0;
+      const cost = getSlotEnhanceCost(currentLvl);
+      if (this.gold < cost.gold || this.dust < cost.dust) {
+        break;
+      }
+      this.gold -= cost.gold;
+      this.dust -= cost.dust;
+      spentGold += cost.gold;
+      spentDust += cost.dust;
+      this.enhancements[slot] = currentLvl + 1;
+      upgraded += 1;
+    }
+
+    const newLevel = this.enhancements[slot] ?? 0;
+    if (upgraded > 0) {
+      const hpRatio = this.stats.maxHp > 0 ? this.hp / this.stats.maxHp : 1;
+      this.stats = this.recomputeStats(false);
+      this.hp = clamp(Math.round(this.stats.maxHp * hpRatio), 1, this.stats.maxHp);
+      this.events.push({
+        type: 'slot_enhanced',
+        slot,
+        newLevel,
+      });
+      this.events.push({
+        type: 'hit_sparks',
+        x: this.playerX,
+        y: this.playerY - 12,
+        color: 0xfbbf24,
+        count: 14,
+      });
+      this.emitLoadoutChanged();
+    }
+
+    return { upgraded, newLevel, spentGold, spentDust };
+  }
+
+  public openBlindBox(
+    count: 1 | 10,
+    targetSlot: EquipSlot | null = null,
+  ): BlindBoxRollResult | null {
+    const ilvl = CHAPTER_CONFIG[this.chapterId].baseItemLevel + 4;
+    const cost = getBlindBoxCost(count, targetSlot, ilvl);
+    if (this.gold < cost.gold) {
+      return null;
+    }
+
+    this.gold -= cost.gold;
+    const result = rollBlindBox({
+      count,
+      currentPity: this.gamblePity,
+      itemLevel: ilvl,
+      targetSlot,
+      magicFind: this.stats.magicFind,
+    });
+    this.gamblePity = result.newPity;
+
+    for (let i = 0; i < result.items.length; i++) {
+      this.addItemToInventory(result.items[i]);
+    }
+
+    this.events.push({
+      type: 'blindbox_opened',
+      items: [...result.items],
+      triggeredPity: result.triggeredPity,
+      count,
+    });
+
+    if (
+      result.highestRarity === 'red' ||
+      result.highestRarity === 'darkgold'
+    ) {
+      const best = result.items.find(
+        (it) => it.rarity === result.highestRarity,
+      );
+      this.events.push({
+        type: 'epic_drop_flash',
+        color: RARITY_CONFIG[result.highestRarity].colorInt,
+        rarity: result.highestRarity,
+        itemName: best?.name ?? '暗金盲盒神装',
+      });
+      this.events.push({ type: 'screen_shake', intensity: 10, duration: 0.3 });
+      this.pushBanner(
+        result.highestRarity === 'darkgold'
+          ? `【十连盲盒出暗金】锻造出 ${best?.name ?? '暗金史诗'}！`
+          : `【盲盒爆红装】锻造出 ${best?.name ?? '神话神装'}！`,
+        result.highestRarity,
+      );
+    }
+
+    return result;
+  }
+
+  public craftDarkGoldPiece(
+    setId: DarkGoldSetId,
+    slot: EquipSlot,
+  ): ItemInstance | null {
+    const cost = getDarkGoldCraftCost(setId);
+    if (this.darkGoldShards < cost.shards || this.gold < cost.gold) {
+      return null;
+    }
+    const ilvl = CHAPTER_CONFIG[this.chapterId].baseItemLevel + 6;
+    const crafted = craftDarkGoldSetPiece(setId, slot, ilvl);
+    if (!crafted) return null;
+
+    this.darkGoldShards -= cost.shards;
+    this.gold -= cost.gold;
+    this.addItemToInventory(crafted);
+
+    this.events.push({
+      type: 'epic_drop_flash',
+      color: RARITY_CONFIG.darkgold.colorInt,
+      rarity: 'darkgold',
+      itemName: crafted.name,
+    });
+    this.events.push({ type: 'screen_shake', intensity: 9, duration: 0.28 });
+    this.pushBanner(`【碎片祭坛兑换】获得暗金神装 ${crafted.name}！`, 'darkgold');
+    return crafted;
+  }
+
+  public feedItemToDragon(uid: string): FeedDragonResult {
+    const idx = this.inventory.findIndex((it) => it.uid === uid);
+    if (idx === -1) {
+      return { count: 0, xpGained: 0, evolved: false, newStage: this.dragonPet.stage };
+    }
+    const item = this.inventory[idx];
+    if (item.locked) {
+      return { count: 0, xpGained: 0, evolved: false, newStage: this.dragonPet.stage };
+    }
+
+    this.inventory.splice(idx, 1);
+    const prevStage = this.dragonPet.stage;
+    const xp = getItemDragonXp(item);
+    this.gold += item.sellValue;
+    this.dust += item.dustValue;
+    this.darkGoldShards += getItemSalvageShards(item);
+    this.feedDragonXp(xp);
+
+    return {
+      count: 1,
+      xpGained: xp,
+      evolved: this.dragonPet.stage > prevStage,
+      newStage: this.dragonPet.stage,
+    };
+  }
+
+  public feedDragonJunk(maxRarity: RarityTier = 'blue'): FeedDragonResult {
+    const threshold = RARITY_RANK[maxRarity];
+    const prevStage = this.dragonPet.stage;
+    let count = 0;
+    let totalXp = 0;
+
+    for (let i = this.inventory.length - 1; i >= 0; i--) {
+      const item = this.inventory[i];
+      if (!item.locked && RARITY_RANK[item.rarity] <= threshold) {
+        this.inventory.splice(i, 1);
+        this.gold += item.sellValue;
+        this.dust += item.dustValue;
+        this.darkGoldShards += getItemSalvageShards(item);
+        totalXp += getItemDragonXp(item);
+        count += 1;
+      }
+    }
+
+    if (totalXp > 0) {
+      this.feedDragonXp(totalXp);
+    }
+
+    return {
+      count,
+      xpGained: totalXp,
+      evolved: this.dragonPet.stage > prevStage,
+      newStage: this.dragonPet.stage,
+    };
+  }
+
+  /**
+   * Clean deterministic helper intended ONLY for automated QA bridges (`window.__DRAGON_VAULT_QA__`)
+   * so all 6 full Dark Gold sets, Stage 4 Dragon evolution, blind boxes, and Awakening Ultimates
+   * can be verified reliably without adding cheat buttons to player UI.
+   */
+  public debugGrantPhase2DemoKit(opts: Phase2DemoKitOptions = {}): void {
+    if (opts.gold !== undefined) this.gold = Math.max(this.gold, opts.gold);
+    if (opts.dust !== undefined) this.dust = Math.max(this.dust, opts.dust);
+    if (opts.shards !== undefined) {
+      this.darkGoldShards = Math.max(this.darkGoldShards, opts.shards);
+    }
+
+    if (opts.setId) {
+      const def = DARKGOLD_SET_DEFINITIONS[opts.setId];
+      const ilvl = CHAPTER_CONFIG[this.chapterId].baseItemLevel + 8;
+      for (let i = 0; i < def.slots.length; i++) {
+        const slot = def.slots[i];
+        const piece = craftDarkGoldSetPiece(opts.setId, slot, ilvl);
+        if (!piece) continue;
+        if (opts.equipSet !== false) {
+          const prev = this.equipment[slot];
+          this.equipment[slot] = piece;
+          if (prev) this.addItemToInventory(prev);
+        } else {
+          this.addItemToInventory(piece);
+        }
+      }
+    }
+
+    if (opts.dragonStage !== undefined && opts.dragonStage > this.dragonPet.stage) {
+      const targetSpec = DRAGON_STAGE_SPECS[opts.dragonStage];
+      this.dragonPet.level = Math.max(this.dragonPet.level, targetSpec.requiredLevel);
+      this.dragonPet.stage = opts.dragonStage;
+      this.dragonPet.name = targetSpec.name;
+      this.dragonPet.autoLootRadius = targetSpec.autoLootRadius;
+      this.dragonPet.breathCooldown = targetSpec.breathCooldown;
+      this.dragonPet.magicFindBonus = targetSpec.magicFindBonus;
+      this.dragonPet.damageAuraBonus = targetSpec.damageAuraBonus;
+      this.events.push({
+        type: 'dragon_evolved',
+        x: this.dragonPet.x,
+        y: this.dragonPet.y,
+        stage: this.dragonPet.stage,
+        name: this.dragonPet.name,
+      });
+    }
+
+    if (opts.fillAwakening) {
+      this.awakeningEnergy = AWAKENING_MAX_ENERGY;
+      this.awakeningActive = false;
+      this.awakeningRemaining = 0;
+    }
+
+    this.stats = this.recomputeStats(true);
+    this.hp = this.stats.maxHp;
+    this.shield = this.maxShield;
+    this.emitLoadoutChanged();
+  }
+
+  /* ==========================================================================
+   * EQUIPMENT, INVENTORY & TEST BURST
+   * ========================================================================== */
 
   public equipItem(uid: string): boolean {
     const idx = this.inventory.findIndex((it) => it.uid === uid);
@@ -664,10 +1097,6 @@ export class CombatSimulation {
     return count;
   }
 
-  /**
-   * Spawns a dazzling 7-tier showcase loot fountain (white -> darkgold) around the hero
-   * so every light pillar height, color, weapon glow, and set piece can be verified instantly.
-   */
   public spawnTestLootBurst(): void {
     const ilvl = CHAPTER_CONFIG[this.chapterId].baseItemLevel + 4;
     const showcaseSlots: {
@@ -723,6 +1152,10 @@ export class CombatSimulation {
     this.pushBanner('测试七阶宝库光柱喷发！', 'darkgold');
     this.events.push({ type: 'screen_shake', intensity: 8, duration: 0.25 });
   }
+
+  /* ==========================================================================
+   * COMBAT SKILLS: DODGE, WEAPON Q SKILL & 6 DARK GOLD SET AWAKENING ULTIMATES
+   * ========================================================================== */
 
   public triggerDodge(moveDir?: Vec2): boolean {
     if (this.dodgeCooldown > 0 || this.dodgeTimer > 0) return false;
@@ -781,7 +1214,6 @@ export class CombatSimulation {
 
     switch (arch) {
       case 'saber': {
-        // 光刃十字斩: two crossing piercing laser waves + twin arcs
         const offsets = [-0.22, 0.22];
         for (let i = 0; i < offsets.length; i++) {
           const ang = skillAngle + offsets[i];
@@ -817,7 +1249,6 @@ export class CombatSimulation {
       }
 
       case 'doublesaber': {
-        // 光轮风暴: 2.5s moving 360° plasma cyclone!
         this.whirlwindRemaining = 2.5;
         this.whirlwindTickTimer = 0;
         this.events.push({
@@ -839,7 +1270,6 @@ export class CombatSimulation {
       }
 
       case 'greatsword': {
-        // 裂地龙炎斩: colossal 240° sweep + 3 erupting dragonfire explosions in a line
         const reach = Math.round(this.stats.attackRange * 1.45 * scale);
         this.events.push({
           type: 'slash_arc',
@@ -878,9 +1308,10 @@ export class CombatSimulation {
       }
 
       case 'hammer': {
-        // 雷霆跃击: leap forward + shockwave slam + thunder chain + stun
         const room = this.getCurrentRoom();
-        const leapDist = target ? Math.min(200, dist(this.playerX, this.playerY, target.x, target.y)) : 165;
+        const leapDist = target
+          ? Math.min(200, dist(this.playerX, this.playerY, target.x, target.y))
+          : 165;
         this.playerX = clamp(
           this.playerX + Math.cos(skillAngle) * leapDist,
           WALL_MARGIN,
@@ -925,7 +1356,6 @@ export class CombatSimulation {
       }
 
       case 'staff': {
-        // 陨石天降: rain 4 giant fiery meteors on enemy clusters
         const aliveEnemies = this.enemies.filter((e) => e.alive);
         for (let i = 0; i < 4; i++) {
           let mx: number;
@@ -935,8 +1365,14 @@ export class CombatSimulation {
             mx = pick.x + randRange(-40, 40);
             my = pick.y + randRange(-40, 40);
           } else {
-            mx = this.playerX + Math.cos(skillAngle) * (150 + i * 65) + randRange(-45, 45);
-            my = this.playerY + Math.sin(skillAngle) * (150 + i * 65) + randRange(-45, 45);
+            mx =
+              this.playerX +
+              Math.cos(skillAngle) * (150 + i * 65) +
+              randRange(-45, 45);
+            my =
+              this.playerY +
+              Math.sin(skillAngle) * (150 + i * 65) +
+              randRange(-45, 45);
           }
           this.events.push({
             type: 'meteor',
@@ -971,7 +1407,6 @@ export class CombatSimulation {
       }
 
       case 'flyingsword': {
-        // 剑雨星落: 10 homing glowing flying swords!
         for (let i = 0; i < 10; i++) {
           const ang = skillAngle + ((i - 4.5) / 4.5) * 1.25;
           this.spawnPlayerProjectile({
@@ -1005,7 +1440,6 @@ export class CombatSimulation {
       }
 
       case 'bow': {
-        // 万箭齐发: 2.0s rapid fan volley
         this.bowBarrageRemaining = 2.0;
         this.bowBarrageTickTimer = 0;
         this.events.push({
@@ -1032,8 +1466,11 @@ export class CombatSimulation {
       return false;
     }
 
-    const primarySet = this.getPrimaryAwakeningSet();
-    const duration = primarySet ? DARKGOLD_SET_META[primarySet].awakeningDurationSec : 4.8;
+    const room = this.getCurrentRoom();
+    const primarySet = getPrimaryAwakeningSet(this.stats.activeSets);
+    const duration = primarySet
+      ? DARKGOLD_SET_META[primarySet].awakeningDurationSec
+      : 4.8;
     const burstColor = primarySet
       ? DARKGOLD_SET_META[primarySet].themeColor
       : 0xf59e0b;
@@ -1041,19 +1478,36 @@ export class CombatSimulation {
       ? DARKGOLD_SET_META[primarySet].awakeningName
       : '光刃超载·星穹觉醒';
 
+    const target = this.findNearestEnemy(600);
+    if (target) {
+      this.aimAngle = angleBetween(this.playerX, this.playerY, target.x, target.y);
+      this.facing = Math.cos(this.aimAngle) >= 0 ? 1 : -1;
+    }
+
     this.awakeningEnergy = 0;
     this.awakeningActive = true;
     this.awakeningRemaining = duration;
     this.awakeningTickTimer = 0;
+    this.activeAwakeningSetId = primarySet;
     this.invulnerableTimer = Math.max(this.invulnerableTimer, duration);
 
-    // Massive immediate screen-clearing shockwave!
+    // Emit BOTH general burst & dedicated Phase 2 Set Awakening Ultimate VFX!
     this.events.push({
       type: 'awakening_burst',
       x: this.playerX,
       y: this.playerY,
       color: burstColor,
       setId: primarySet,
+    });
+    this.events.push({
+      type: 'set_awakening_vfx',
+      setId: primarySet,
+      x: this.playerX,
+      y: this.playerY,
+      angle: this.aimAngle,
+      roomW: room.width,
+      roomH: room.height,
+      durationSec: duration,
     });
     this.events.push({
       type: 'explosion',
@@ -1066,8 +1520,8 @@ export class CombatSimulation {
     this.events.push({ type: 'hitstop', duration: 0.045 });
     this.pushBanner(`觉醒爆发：【${awakeningName}】！`, 'darkgold');
 
-    const burstDmg = this.computeBaseHitDamage() * 4.5;
-    this.damageEnemiesInCircle(this.playerX, this.playerY, 440, burstDmg, {
+    const burstDmg = this.computeBaseHitDamage() * (primarySet ? 5.2 : 4.2);
+    this.damageEnemiesInCircle(this.playerX, this.playerY, 480, burstDmg, {
       forceCrit: true,
       knockback: 260,
       sourceX: this.playerX,
@@ -1078,7 +1532,7 @@ export class CombatSimulation {
   }
 
   /* ==========================================================================
-   * MAIN FIXED/FRAME SIMULATION TICK
+   * MAIN SIMULATION TICK
    * ========================================================================== */
 
   public update(dtRaw: number, input: CombatInput): void {
@@ -1087,7 +1541,9 @@ export class CombatSimulation {
     if (dt <= 0) return;
 
     this.elapsedSec += dt;
-    this.secondsSinceHighDrop += dt;
+    if (this.mode !== 'town') {
+      this.secondsSinceHighDrop += dt;
+    }
 
     // Tick cooldowns & timers
     this.attackTimer = Math.max(0, this.attackTimer - dt);
@@ -1099,8 +1555,8 @@ export class CombatSimulation {
     this.icdMeteor = Math.max(0, this.icdMeteor - dt);
     this.icdFrostNova = Math.max(0, this.icdFrostNova - dt);
     this.icdAfterimage = Math.max(0, this.icdAfterimage - dt);
+    this.icdLotusCrit = Math.max(0, this.icdLotusCrit - dt);
 
-    // Blood giant blade stacks decay slowly out of combat
     if (this.bloodBladeStacks > 0) {
       this.bloodBladeDecayTimer -= dt;
       if (this.bloodBladeDecayTimer <= 0) {
@@ -1109,10 +1565,10 @@ export class CombatSimulation {
       }
     }
 
-    // Astral Saber 4pc periodic energy absorption shield
+    // Astral Saber 4pc: regenerating holographic energy absorption shield every 5s
     const astralCount = this.getSetPieceCount('astral_saber');
     if (astralCount >= 4) {
-      this.maxShield = Math.round(this.stats.maxHp * 0.25);
+      this.maxShield = Math.round(this.stats.maxHp * 0.28);
       this.shieldRefreshTimer -= dt;
       if (this.shieldRefreshTimer <= 0) {
         this.shield = this.maxShield;
@@ -1121,6 +1577,32 @@ export class CombatSimulation {
     } else {
       this.maxShield = 0;
       this.shield = 0;
+    }
+
+    // Celestial Lotus 5pc: periodic 8-way penetrating sword wheel!
+    if (this.getSetPieceCount('celestial_lotus') >= 5 && this.enemies.length > 0) {
+      this.lotusWheelTimer -= dt;
+      if (this.lotusWheelTimer <= 0) {
+        this.lotusWheelTimer = 2.2;
+        const dmg = this.computeBaseHitDamage() * 1.45;
+        for (let i = 0; i < 8; i++) {
+          const ang = (i / 8) * TWO_PI + this.elapsedSec * 0.6;
+          this.spawnPlayerProjectile({
+            x: this.playerX + Math.cos(ang) * 26,
+            y: this.playerY + Math.sin(ang) * 26,
+            angle: ang,
+            speed: 680,
+            radius: 20,
+            damage: dmg,
+            color: 0x2dd4bf,
+            style: 'sword',
+            pierce: 8,
+            homing: false,
+            maxAge: 1.1,
+            explosiveRadius: 64,
+          });
+        }
+      }
     }
 
     // Expire old banners (> 5.5s)
@@ -1137,26 +1619,28 @@ export class CombatSimulation {
     // 1. Player movement & footprints
     this.updatePlayerMovement(dt, input);
 
-    // 2. Ongoing skills (doublesaber whirlwind, bow barrage, awakening storm)
+    // 2. Ongoing skills (doublesaber whirlwind, bow barrage, 6 Dark Gold set awakening ultimates)
     this.updateActiveSkills(dt, input);
 
     // 3. Auto & manual basic attack + optional Auto-Q
     this.updatePlayerCombat(input);
 
-    // 4. Orbiting swords affix & 5pc Astral Saber
+    // 4. Orbiting swords affix & 5pc Astral Saber laser bits
     this.updateOrbitSwords(dt);
 
-    // 5. Projectiles (player & enemy)
+    // 5. Projectiles (player, bouncing astral waves & enemy)
     this.updateProjectiles(dt);
 
-    // 6. Enemies AI, burn/freeze, boss multi-phase telegraphs
+    // 6. Enemies AI, training dummy regen, boss multi-phase telegraphs
     this.updateEnemies(dt);
 
-    // 7. Dragon companion pet & loot drops (parabolic arc + magnetic auto-pickup)
+    // 7. 4-Stage Dragon Companion Pet & loot drops (parabolic arc + magnetic auto-pickup)
     this.updateDragonPetAndLoot(dt);
 
-    // 8. Room waves, treasure chest opening & open door transitions
-    this.updateRoomProgression(dt);
+    // 8. Room waves, treasure chest opening & open door transitions (dungeon only)
+    if (this.mode !== 'town') {
+      this.updateRoomProgression(dt);
+    }
   }
 
   /* ==========================================================================
@@ -1217,7 +1701,6 @@ export class CombatSimulation {
       }
     }
 
-    // Emit footprints for Purple+ boots or high-tier set effects
     if (this.isMoving) {
       const fp = this.resolveFootprintKind();
       if (fp !== 'none') {
@@ -1236,11 +1719,10 @@ export class CombatSimulation {
   }
 
   /* ==========================================================================
-   * DUAL-MODE ATTACK & ACTIVE SKILLS
+   * ACTIVE SKILLS & ALL 6 DARK GOLD SET AWAKENING ULTIMATES
    * ========================================================================== */
 
   private updateActiveSkills(dt: number, input: CombatInput): void {
-    // Double-saber whirlwind Q skill
     if (this.whirlwindRemaining > 0) {
       this.whirlwindRemaining = Math.max(0, this.whirlwindRemaining - dt);
       this.whirlwindTickTimer -= dt;
@@ -1276,7 +1758,6 @@ export class CombatSimulation {
       }
     }
 
-    // Bow rapid barrage Q skill
     if (this.bowBarrageRemaining > 0) {
       this.bowBarrageRemaining = Math.max(0, this.bowBarrageRemaining - dt);
       this.bowBarrageTickTimer -= dt;
@@ -1285,7 +1766,12 @@ export class CombatSimulation {
         const target = this.findNearestEnemy(500);
         const angle =
           input.aimWorldPos && input.manualAttackHeld
-            ? angleBetween(this.playerX, this.playerY, input.aimWorldPos.x, input.aimWorldPos.y)
+            ? angleBetween(
+                this.playerX,
+                this.playerY,
+                input.aimWorldPos.x,
+                input.aimWorldPos.y,
+              )
             : target
               ? angleBetween(this.playerX, this.playerY, target.x, target.y)
               : this.aimAngle;
@@ -1310,124 +1796,253 @@ export class CombatSimulation {
       }
     }
 
-    // Awakening active state: themed periodic full-screen devastation!
     if (this.awakeningActive) {
       this.awakeningRemaining = Math.max(0, this.awakeningRemaining - dt);
       this.awakeningTickTimer -= dt;
       if (this.awakeningTickTimer <= 0) {
-        this.awakeningTickTimer = 0.42;
+        this.awakeningTickTimer = 0.36;
         this.runAwakeningPulse();
       }
       if (this.awakeningRemaining <= 0) {
         this.awakeningActive = false;
+        this.activeAwakeningSetId = null;
       }
     }
   }
 
   private runAwakeningPulse(): void {
-    const setId = this.getPrimaryAwakeningSet();
-    const baseHit = this.computeBaseHitDamage() * 1.95;
+    const setId = this.activeAwakeningSetId;
+    const baseHit = this.computeBaseHitDamage() * 2.15;
     const alive = this.enemies.filter((e) => e.alive);
+    const room = this.getCurrentRoom();
 
     if (setId === 'dragon_sovereign') {
-      // Sweeping dragonfire explosions ahead
+      // 【真龙降临·灭世龙息】: colossal sweeping dragonfire cone beam + molten meteors
+      const breathArc = 72 * DEG_TO_RAD;
+      const breathReach = 580;
+      for (let i = 0; i < alive.length; i++) {
+        const foe = alive[i];
+        if (
+          isCircleInSector(
+            foe.x,
+            foe.y,
+            foe.radius,
+            this.playerX,
+            this.playerY,
+            this.aimAngle,
+            breathArc,
+            breathReach,
+          )
+        ) {
+          this.applyDamageToEnemy(foe, baseHit * 1.4, {
+            forceCrit: true,
+            burnDps: baseHit * 0.65,
+            burnSec: 4.0,
+            knockback: 90,
+            sourceX: this.playerX,
+            sourceY: this.playerY,
+            allowTriggers: false,
+          });
+        }
+      }
       for (let i = 1; i <= 3; i++) {
-        const ang = this.aimAngle + randRange(-0.35, 0.35);
-        const ex = this.playerX + Math.cos(ang) * (i * 125);
-        const ey = this.playerY + Math.sin(ang) * (i * 125);
-        this.events.push({ type: 'explosion', x: ex, y: ey, radius: 115, color: 0xff4d1a });
-        this.damageEnemiesInCircle(ex, ey, 120, baseHit, {
+        const ang = this.aimAngle + randRange(-0.34, 0.34);
+        const ex = clamp(this.playerX + Math.cos(ang) * (i * 155), 80, room.width - 80);
+        const ey = clamp(this.playerY + Math.sin(ang) * (i * 155), 80, room.height - 80);
+        this.events.push({ type: 'meteor', x: ex, y: ey, radius: 118, color: 0xff4d1a });
+        this.damageEnemiesInCircle(ex, ey, 122, baseHit * 0.95, {
           forceCrit: true,
-          burnDps: baseHit * 0.4,
+          burnDps: baseHit * 0.45,
           burnSec: 3.0,
+          allowTriggers: false,
         });
       }
-    } else if (setId === 'astral_saber') {
-      // Radial laser sword waves
+      this.events.push({ type: 'screen_shake', intensity: 6, duration: 0.14 });
+      return;
+    }
+
+    if (setId === 'astral_saber') {
+      // 【超新星·光子剑阵】: radial neon crossing laser waves + sky laser impacts
       for (let i = 0; i < 6; i++) {
-        const ang = (i / 6) * TWO_PI + this.elapsedSec * 1.5;
+        const ang = (i / 6) * TWO_PI + this.elapsedSec * 1.7;
         this.spawnPlayerProjectile({
           x: this.playerX,
           y: this.playerY,
           angle: ang,
-          speed: 760,
-          radius: 30,
-          damage: baseHit * 1.1,
-          color: 0x00f5ff,
+          speed: 820,
+          radius: 32,
+          damage: baseHit * 1.25,
+          color: i % 2 === 0 ? 0x00f5ff : 0xc026d3,
           style: 'wave',
-          pierce: 12,
+          pierce: 14,
           homing: false,
-          maxAge: 0.9,
+          maxAge: 0.95,
+          bouncesRemaining: 1,
         });
       }
-    } else if (setId === 'celestial_lotus') {
-      // Homing lotus flying sword rain
-      for (let i = 0; i < 8; i++) {
-        const ang = (i / 8) * TWO_PI;
-        this.spawnPlayerProjectile({
-          x: this.playerX + Math.cos(ang) * 32,
-          y: this.playerY + Math.sin(ang) * 32,
-          angle: ang,
-          speed: 700,
-          radius: 18,
-          damage: baseHit * 0.95,
-          color: 0x2dd4bf,
-          style: 'sword',
-          pierce: 4,
-          homing: true,
-          maxAge: 1.4,
-        });
-      }
-    } else if (setId === 'asgard_thunder') {
-      // Chain lightning sky strikes across all visible foes
-      this.triggerChainLightningFrom(this.playerX, this.playerY, baseHit * 1.35, 8);
-    } else if (setId === 'abyss_reaper') {
-      // Shadow slashes across random alive enemies
-      for (let i = 0; i < Math.min(4, alive.length); i++) {
-        const foe = pickRandom(alive);
+      for (let k = 0; k < Math.min(3, alive.length); k++) {
+        const foe = alive[k % alive.length];
         this.events.push({
           type: 'explosion',
           x: foe.x,
           y: foe.y,
-          radius: 95,
-          color: 0xa855f7,
+          radius: 105,
+          color: 0x00f5ff,
         });
-        this.damageEnemiesInCircle(foe.x, foe.y, 100, baseHit * 1.25, { forceCrit: true });
+        this.damageEnemiesInCircle(foe.x, foe.y, 112, baseHit * 1.15, {
+          forceCrit: true,
+          allowTriggers: false,
+        });
       }
-    } else {
-      // Universal Hyperblade Overdrive / Greed Dragon meteor + waves
-      for (let i = 0; i < 4; i++) {
-        const ang = this.aimAngle + (i * Math.PI) / 2;
+      return;
+    }
+
+    if (setId === 'celestial_lotus') {
+      // 【万剑归宗·九天剑雨】: torrent of homing jade-gold flying swords + lotus explosions
+      for (let i = 0; i < 10; i++) {
+        const ang = (i / 10) * TWO_PI + this.elapsedSec;
         this.spawnPlayerProjectile({
-          x: this.playerX,
-          y: this.playerY,
+          x: this.playerX + Math.cos(ang) * 42,
+          y: this.playerY + Math.sin(ang) * 42,
           angle: ang,
-          speed: 700,
-          radius: 28,
-          damage: baseHit,
-          color: setId === 'greed_dragon' ? 0xfbbf24 : this.getWeaponTrailColor(),
-          style: 'wave',
-          pierce: 10,
-          homing: false,
-          maxAge: 0.85,
+          speed: 740,
+          radius: 18,
+          damage: baseHit * 1.1,
+          color: i % 3 === 0 ? 0xfde047 : 0x2dd4bf,
+          style: 'sword',
+          pierce: 5,
+          homing: true,
+          maxAge: 1.5,
+          explosiveRadius: 72,
         });
       }
-      if (alive.length > 0) {
-        const foe = pickRandom(alive);
+      return;
+    }
+
+    if (setId === 'asgard_thunder') {
+      // 【雷神审判】: massive sky thunderbolts + multi-target chain lightning + stun
+      this.triggerChainLightningFrom(this.playerX, this.playerY, baseHit * 1.55, 8);
+      for (let i = 0; i < 3; i++) {
+        const target = alive.length > 0 ? pickRandom(alive) : null;
+        const tx = target ? target.x : this.playerX + randRange(-260, 260);
+        const ty = target ? target.y : this.playerY + randRange(-180, 180);
+        this.events.push({
+          type: 'explosion',
+          x: tx,
+          y: ty,
+          radius: 120,
+          color: 0x818cf8,
+        });
+        this.damageEnemiesInCircle(tx, ty, 128, baseHit * 1.35, {
+          forceCrit: true,
+          stunSec: 0.7,
+          damageKind: 'lightning',
+          allowTriggers: false,
+        });
+      }
+      this.events.push({ type: 'screen_shake', intensity: 7, duration: 0.16 });
+      return;
+    }
+
+    if (setId === 'abyss_reaper') {
+      // 【死神领域】: rapid crimson-violet phantom slash explosions across screen + drain heal
+      const strikeCount = Math.max(2, Math.min(4, alive.length));
+      for (let i = 0; i < strikeCount; i++) {
+        const foe = alive.length > 0 ? pickRandom(alive) : null;
+        const sx = foe ? foe.x : this.playerX + randRange(-220, 220);
+        const sy = foe ? foe.y : this.playerY + randRange(-160, 160);
+        this.events.push({
+          type: 'slash_arc',
+          x: sx,
+          y: sy,
+          angle: randRange(0, TWO_PI),
+          radius: 125,
+          arcDeg: 220,
+          color: i % 2 === 0 ? 0xf43f5e : 0x9333ea,
+          width: 44,
+          archetype: 'greatsword',
+          durationSec: 0.22,
+          bladeScale: 1.3,
+        });
+        this.events.push({
+          type: 'explosion',
+          x: sx,
+          y: sy,
+          radius: 105,
+          color: 0x9333ea,
+        });
+        this.damageEnemiesInCircle(sx, sy, 115, baseHit * 1.4, {
+          forceCrit: true,
+          allowTriggers: false,
+        });
+      }
+      this.hp = Math.min(this.stats.maxHp, this.hp + Math.round(this.stats.maxHp * 0.08));
+      return;
+    }
+
+    if (setId === 'greed_dragon') {
+      // 【黄金龙王暴富雨】: golden meteors + real coin fountains bursting across the arena!
+      for (let i = 0; i < 3; i++) {
+        const foe = alive.length > 0 ? pickRandom(alive) : null;
+        const mx = foe ? foe.x + randRange(-30, 30) : this.playerX + randRange(-240, 240);
+        const my = foe ? foe.y + randRange(-30, 30) : this.playerY + randRange(-170, 170);
         this.events.push({
           type: 'meteor',
-          x: foe.x,
-          y: foe.y,
-          radius: 110,
-          color: 0xf59e0b,
+          x: mx,
+          y: my,
+          radius: 120,
+          color: 0xfbbf24,
         });
-        this.damageEnemiesInCircle(foe.x, foe.y, 115, baseHit * 1.2, { forceCrit: true });
+        this.damageEnemiesInCircle(mx, my, 128, baseHit * 1.3, {
+          forceCrit: true,
+          allowTriggers: false,
+        });
+        if (this.mode !== 'town') {
+          this.spawnLootDrop({
+            kind: 'gold',
+            x: mx,
+            y: my,
+            vx: randRange(-110, 110),
+            vy: randRange(-110, 110),
+            rarity: 'white',
+            amount: randInt(25, 55),
+          });
+        }
       }
+      return;
+    }
+
+    // Universal Hyperblade Overdrive (when no Dark Gold Set Awakening unlocked yet)
+    for (let i = 0; i < 4; i++) {
+      const ang = this.aimAngle + (i * Math.PI) / 2;
+      this.spawnPlayerProjectile({
+        x: this.playerX,
+        y: this.playerY,
+        angle: ang,
+        speed: 700,
+        radius: 28,
+        damage: baseHit,
+        color: this.getWeaponTrailColor(),
+        style: 'wave',
+        pierce: 10,
+        homing: false,
+        maxAge: 0.85,
+      });
+    }
+    if (alive.length > 0) {
+      const foe = pickRandom(alive);
+      this.events.push({
+        type: 'meteor',
+        x: foe.x,
+        y: foe.y,
+        radius: 110,
+        color: 0xf59e0b,
+      });
+      this.damageEnemiesInCircle(foe.x, foe.y, 115, baseHit * 1.2, { forceCrit: true });
     }
   }
 
   private updatePlayerCombat(input: CombatInput): void {
-    // Optional Auto-cast Q weapon skill when enemies are nearby
     if (this.autoSkillQEnabled && this.weaponSkillCooldown <= 0) {
       const nearestForQ = this.findNearestEnemy(380);
       if (nearestForQ) {
@@ -1497,6 +2112,28 @@ export class CombatSimulation {
       });
     }
 
+    // Astral Saber 3pc: splits 2 fast bouncing neon laser waves on attack!
+    if (this.getSetPieceCount('astral_saber') >= 3) {
+      const offsets = [-0.24, 0.24];
+      for (let i = 0; i < offsets.length; i++) {
+        const ang = attackAngle + offsets[i];
+        this.spawnPlayerProjectile({
+          x: this.playerX + Math.cos(ang) * 26,
+          y: this.playerY + Math.sin(ang) * 26,
+          angle: ang,
+          speed: 760,
+          radius: 26,
+          damage: this.computeBaseHitDamage() * 0.78,
+          color: i === 0 ? 0x00f5ff : 0xc026d3,
+          style: 'wave',
+          pierce: 8,
+          homing: false,
+          maxAge: 1.15,
+          bouncesRemaining: 2,
+        });
+      }
+    }
+
     // Dragon Sovereign 3pc: fan flame wave on every swing
     if (this.getSetPieceCount('dragon_sovereign') >= 3) {
       this.spawnPlayerProjectile({
@@ -1505,31 +2142,33 @@ export class CombatSimulation {
         angle: attackAngle,
         speed: 580,
         radius: 26,
-        damage: this.computeBaseHitDamage() * 0.85,
+        damage: this.computeBaseHitDamage() * 0.9,
         color: 0xff4d1a,
         style: 'fireball',
-        pierce: 4,
+        pierce: 5,
         homing: false,
-        maxAge: 0.72,
+        maxAge: 0.76,
       });
     }
 
-    // Celestial Lotus 2pc: bonus homing flying sword on attack
-    if (this.getSetPieceCount('celestial_lotus') >= 2) {
+    // Celestial Lotus 2pc: bonus homing flying swords (3pc adds lotus blast radius!)
+    const lotusCount = this.getSetPieceCount('celestial_lotus');
+    if (lotusCount >= 2) {
       for (let i = 0; i < 2; i++) {
         const ang = attackAngle + (i === 0 ? -0.35 : 0.35);
         this.spawnPlayerProjectile({
           x: this.playerX,
           y: this.playerY,
           angle: ang,
-          speed: 650,
-          radius: 15,
-          damage: this.computeBaseHitDamage() * 0.65,
+          speed: 670,
+          radius: 16,
+          damage: this.computeBaseHitDamage() * 0.72,
           color: 0x2dd4bf,
           style: 'sword',
-          pierce: 2,
+          pierce: 3,
           homing: true,
-          maxAge: 1.2,
+          maxAge: 1.25,
+          explosiveRadius: lotusCount >= 3 ? 78 : 0,
         });
       }
     }
@@ -1591,10 +2230,17 @@ export class CombatSimulation {
       });
 
       const weaponDamageMult =
-        arch === 'greatsword' ? 1.38 : arch === 'hammer' ? 1.28 : arch === 'doublesaber' ? 0.94 : 1.04;
+        arch === 'greatsword'
+          ? 1.38
+          : arch === 'hammer'
+            ? 1.28
+            : arch === 'doublesaber'
+              ? 0.94
+              : 1.04;
       const bonusCrit = arch === 'greatsword' ? 0.15 : 0;
       const knockbackForce =
         arch === 'hammer' ? 210 : arch === 'greatsword' ? 160 : 95;
+      const dragonBurn = this.getSetPieceCount('dragon_sovereign') >= 2;
 
       let hitCount = 0;
       for (let i = 0; i < this.enemies.length; i++) {
@@ -1618,13 +2264,14 @@ export class CombatSimulation {
             sourceX: this.playerX,
             sourceY: this.playerY,
             stunSec: arch === 'hammer' ? 0.38 : 0,
+            burnDps: dragonBurn ? baseHit * 0.45 : undefined,
+            burnSec: dragonBurn ? 3.0 : undefined,
             allowTriggers: !isAfterimage,
           });
           hitCount += 1;
         }
       }
 
-      // Hammer built-in ground slam shockwave AOE
       if (arch === 'hammer' && !isAfterimage) {
         const slamX = this.playerX + Math.cos(attackAngle) * (reach * 0.65);
         const slamY = this.playerY + Math.sin(attackAngle) * (reach * 0.65);
@@ -1652,7 +2299,6 @@ export class CombatSimulation {
       return;
     }
 
-    // Ranged weapons: cast flash + projectiles
     this.events.push({
       type: 'slash_arc',
       x: this.playerX,
@@ -1668,8 +2314,7 @@ export class CombatSimulation {
     });
 
     if (arch === 'staff') {
-      const style: ProjectileStyle =
-        visual?.motif === 'abyss' ? 'orb' : 'fireball';
+      const style: ProjectileStyle = visual?.motif === 'abyss' ? 'orb' : 'fireball';
       this.spawnPlayerProjectile({
         x: this.playerX + Math.cos(attackAngle) * 24,
         y: this.playerY + Math.sin(attackAngle) * 24,
@@ -1686,6 +2331,7 @@ export class CombatSimulation {
       });
     } else if (arch === 'flyingsword') {
       const count = isAfterimage ? 1 : 2;
+      const lotusSplash = this.getSetPieceCount('celestial_lotus') >= 3 ? 76 : 0;
       for (let i = 0; i < count; i++) {
         const ang = attackAngle + (count === 2 ? (i === 0 ? -0.18 : 0.18) : 0);
         this.spawnPlayerProjectile({
@@ -1700,6 +2346,7 @@ export class CombatSimulation {
           pierce: 3,
           homing: true,
           maxAge: 1.2,
+          explosiveRadius: lotusSplash,
         });
       }
     } else if (arch === 'bow') {
@@ -1724,7 +2371,7 @@ export class CombatSimulation {
   }
 
   /* ==========================================================================
-   * ORBIT SWORDS & PROJECTILES
+   * ORBIT SWORDS & PROJECTILES (WITH WALL-BOUNCING SUPPORT)
    * ========================================================================== */
 
   private updateOrbitSwords(dt: number): void {
@@ -1737,9 +2384,11 @@ export class CombatSimulation {
 
     this.orbitAngle = (this.orbitAngle + dt * 3.8) % TWO_PI;
     const radius = 84;
-    const color = this.getWeaponTrailColor();
+    const color =
+      this.getSetPieceCount('astral_saber') >= 5
+        ? 0x00f5ff
+        : this.getWeaponTrailColor();
 
-    // Update per-enemy contact cooldowns
     for (const [id, timer] of this.orbitHitTimers.entries()) {
       if (timer <= dt) this.orbitHitTimers.delete(id);
       else this.orbitHitTimers.set(id, timer - dt);
@@ -1782,6 +2431,7 @@ export class CombatSimulation {
     homing: boolean;
     maxAge: number;
     explosiveRadius?: number;
+    bouncesRemaining?: number;
   }): void {
     if (this.projectiles.length >= MAX_PROJECTILES) {
       this.projectiles.shift();
@@ -1804,6 +2454,7 @@ export class CombatSimulation {
       maxAge: opts.maxAge,
       fromEnemy: false,
       explosiveRadius: opts.explosiveRadius,
+      bouncesRemaining: opts.bouncesRemaining ?? 0,
       hitIds: new Set<string>(),
     });
   }
@@ -1849,7 +2500,6 @@ export class CombatSimulation {
         continue;
       }
 
-      // Gentle homing steering for staff orbs & flying swords
       if (p.homing && !p.fromEnemy) {
         const target = this.findNearestEnemyTo(p.x, p.y, 420, p.hitIds);
         if (target) {
@@ -1868,15 +2518,34 @@ export class CombatSimulation {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
 
-      if (
-        p.x < 16 ||
-        p.x > room.width - 16 ||
-        p.y < 16 ||
-        p.y > room.height - 16
-      ) {
-        p.alive = false;
-        this.projectiles.splice(i, 1);
-        continue;
+      // Wall bounce support for Astral Saber 3pc laser waves!
+      const hitHoriz = p.x < 24 || p.x > room.width - 24;
+      const hitVert = p.y < 24 || p.y > room.height - 24;
+      if (hitHoriz || hitVert) {
+        if (!p.fromEnemy && p.bouncesRemaining && p.bouncesRemaining > 0) {
+          p.bouncesRemaining -= 1;
+          if (hitHoriz) {
+            p.vx = -p.vx;
+            p.x = clamp(p.x, 26, room.width - 26);
+          }
+          if (hitVert) {
+            p.vy = -p.vy;
+            p.y = clamp(p.y, 26, room.height - 26);
+          }
+          p.angle = Math.atan2(p.vy, p.vx);
+          p.hitIds?.clear();
+          this.events.push({
+            type: 'hit_sparks',
+            x: p.x,
+            y: p.y,
+            color: p.color,
+            count: 6,
+          });
+        } else {
+          p.alive = false;
+          this.projectiles.splice(i, 1);
+          continue;
+        }
       }
 
       if (p.fromEnemy) {
@@ -1897,7 +2566,6 @@ export class CombatSimulation {
         continue;
       }
 
-      // Player projectile collision
       for (let eIdx = 0; eIdx < this.enemies.length; eIdx++) {
         const enemy = this.enemies[eIdx];
         if (!enemy.alive || p.hitIds?.has(enemy.id)) continue;
@@ -2017,9 +2685,17 @@ export class CombatSimulation {
     enemy.hp -= finalDamage;
     enemy.hitFlashTimer = 0.11;
 
-    // Knockback (reduced on bosses)
-    if (opts?.knockback && opts.knockback > 0) {
-      const kbMult = enemy.tier === 'boss' ? 0.12 : enemy.tier === 'elite' ? 0.45 : 1.0;
+    // Training dummy never dies; regenerates cleanly whenever it drops below 25% HP!
+    if (enemy.tier === 'dummy') {
+      if (enemy.hp < enemy.maxHp * 0.25) {
+        enemy.hp = enemy.maxHp;
+      }
+    }
+
+    // Knockback (zero on dummy, reduced on bosses)
+    if (opts?.knockback && opts.knockback > 0 && enemy.tier !== 'dummy') {
+      const kbMult =
+        enemy.tier === 'boss' ? 0.12 : enemy.tier === 'elite' ? 0.45 : 1.0;
       const sx = opts.sourceX ?? this.playerX;
       const sy = opts.sourceY ?? this.playerY;
       const ang = angleBetween(sx, sy, enemy.x, enemy.y);
@@ -2027,35 +2703,36 @@ export class CombatSimulation {
       enemy.knockbackVy += Math.sin(ang) * opts.knockback * kbMult;
     }
 
-    // Status effects
-    if (opts?.burnDps && opts?.burnSec) {
+    if (opts?.burnDps && opts?.burnSec && enemy.tier !== 'dummy') {
       enemy.burnDps = Math.max(enemy.burnDps, opts.burnDps);
       enemy.burnTimer = Math.max(enemy.burnTimer, opts.burnSec);
     }
-    if (opts?.stunSec && enemy.tier !== 'boss') {
+    if (opts?.stunSec && enemy.tier !== 'boss' && enemy.tier !== 'dummy') {
       enemy.stunTimer = Math.max(enemy.stunTimer, opts.stunSec);
     }
-    if (opts?.freezeSec) {
+    if (opts?.freezeSec && enemy.tier !== 'dummy') {
       enemy.freezeTimer = Math.max(
         enemy.freezeTimer,
         enemy.tier === 'boss' ? opts.freezeSec * 0.35 : opts.freezeSec,
       );
     }
 
-    // DPS meter & awakening energy gain
+    // DPS meter & awakening energy gain (extra brisk on Town Training Dummy for instant ultimate testing!)
     this.totalHits += 1;
     this.dpsLedger.push({ time: this.elapsedSec, damage: finalDamage });
     if (!this.awakeningActive) {
-      this.awakeningEnergy = Math.min(AWAKENING_MAX_ENERGY, this.awakeningEnergy + 3.2);
+      const energyGain = enemy.tier === 'dummy' ? 7.5 : 3.2;
+      this.awakeningEnergy = Math.min(
+        AWAKENING_MAX_ENERGY,
+        this.awakeningEnergy + energyGain,
+      );
     }
 
-    // Lifesteal recovery
     if (this.stats.lifesteal > 0 && this.hp < this.stats.maxHp) {
       const heal = Math.max(1, Math.round(finalDamage * this.stats.lifesteal));
       this.hp = Math.min(this.stats.maxHp, this.hp + heal);
     }
 
-    // Damage number & sparks
     let kind: DamageNumberKind = opts?.damageKind ?? 'normal';
     let color = 0xf8fafc;
     let scale = 1.0;
@@ -2078,7 +2755,9 @@ export class CombatSimulation {
       type: 'damage_number',
       x: enemy.x + randRange(-14, 14),
       y: enemy.y - enemy.radius - 6,
-      text: isCrit ? `${formatCompactNumber(finalDamage)}!` : formatCompactNumber(finalDamage),
+      text: isCrit
+        ? `${formatCompactNumber(finalDamage)}!`
+        : formatCompactNumber(finalDamage),
       value: finalDamage,
       kind,
       color,
@@ -2096,9 +2775,8 @@ export class CombatSimulation {
       this.events.push({ type: 'hitstop', duration: HITSTOP_DURATION_SEC * 0.7 });
     }
 
-    // On-hit trigger affixes
+    // On-hit trigger affixes & Dark Gold Set crit procs
     if (opts?.allowTriggers !== false) {
-      // `chain_lightning`: 25% chance to arc across up to 5 enemies
       const lightningPotency = this.stats.activeAffixEffects.chain_lightning ?? 0;
       if (
         lightningPotency > 0 &&
@@ -2115,7 +2793,6 @@ export class CombatSimulation {
         );
       }
 
-      // `meteor`: crit drops flaming meteor on enemy
       const meteorPotency = this.stats.activeAffixEffects.meteor ?? 0;
       if (isCrit && meteorPotency > 0 && this.icdMeteor <= 0) {
         this.icdMeteor = 0.55;
@@ -2138,10 +2815,59 @@ export class CombatSimulation {
           },
         );
       }
+
+      // Celestial Lotus 4pc: crits summon 3 extra jade phantom swords piercing target!
+      if (
+        isCrit &&
+        this.getSetPieceCount('celestial_lotus') >= 4 &&
+        this.icdLotusCrit <= 0
+      ) {
+        this.icdLotusCrit = 0.45;
+        for (let k = 0; k < 3; k++) {
+          const ang = angleBetween(this.playerX, this.playerY, enemy.x, enemy.y) + (k - 1) * 0.35;
+          this.spawnPlayerProjectile({
+            x: this.playerX + Math.cos(ang) * 20,
+            y: this.playerY + Math.sin(ang) * 20,
+            angle: ang,
+            speed: 740,
+            radius: 16,
+            damage: this.computeBaseHitDamage() * 0.85,
+            color: 0x5eead4,
+            style: 'sword',
+            pierce: 3,
+            homing: true,
+            maxAge: 1.1,
+            explosiveRadius: 65,
+          });
+        }
+      }
+
+      // Abyss Reaper 3pc: crits trigger shadow phantom extra strike!
+      if (
+        isCrit &&
+        this.getSetPieceCount('abyss_reaper') >= 3 &&
+        this.icdAfterimage <= 0
+      ) {
+        this.icdAfterimage = 0.3;
+        this.events.push({
+          type: 'slash_arc',
+          x: enemy.x,
+          y: enemy.y,
+          angle: randRange(0, TWO_PI),
+          radius: 96,
+          arcDeg: 200,
+          color: 0xf43f5e,
+          width: 34,
+          archetype: 'greatsword',
+          durationSec: 0.2,
+        });
+        this.applyDamageToEnemy(enemy, this.computeBaseHitDamage() * 0.9, {
+          allowTriggers: false,
+        });
+      }
     }
 
-    // Handle enemy death
-    if (enemy.hp <= 0) {
+    if (enemy.tier !== 'dummy' && enemy.hp <= 0) {
       this.handleEnemyKilled(enemy);
     }
   }
@@ -2199,7 +2925,7 @@ export class CombatSimulation {
   }
 
   private handleEnemyKilled(enemy: EnemyEntity): void {
-    if (!enemy.alive) return;
+    if (!enemy.alive || enemy.tier === 'dummy') return;
     enemy.alive = false;
     enemy.hp = 0;
     this.runKills += 1;
@@ -2207,22 +2933,20 @@ export class CombatSimulation {
     if (!this.awakeningActive) {
       this.awakeningEnergy = Math.min(
         AWAKENING_MAX_ENERGY,
-        this.awakeningEnergy + (enemy.tier === 'boss' ? 40 : enemy.tier === 'elite' ? 18 : 8.5),
+        this.awakeningEnergy +
+          (enemy.tier === 'boss' ? 40 : enemy.tier === 'elite' ? 18 : 8.5),
       );
     }
 
-    // Kill heal sustain
     if (this.stats.killHeal > 0 && this.hp < this.stats.maxHp) {
       this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.killHeal);
     }
 
-    // `blood_giant_blade`: stack up weapon visual size up to +45%
     if ((this.stats.activeAffixEffects.blood_giant_blade ?? 0) > 0) {
       this.bloodBladeStacks = Math.min(15, this.bloodBladeStacks + 1);
       this.bloodBladeDecayTimer = 8.0;
     }
 
-    // `frost_nova`: chance on kill to shatter-freeze surrounding mobs
     if (
       (this.stats.activeAffixEffects.frost_nova ?? 0) > 0 &&
       Math.random() < 0.45
@@ -2230,25 +2954,23 @@ export class CombatSimulation {
       this.triggerFrostNova(enemy.x, enemy.y);
     }
 
-    // `chain_explode`: killed mob detonates for 35% of its maxHp!
     const explodeRatio = this.stats.activeAffixEffects.chain_explode ?? 0;
     if (explodeRatio > 0 || this.getSetPieceCount('dragon_sovereign') >= 5) {
       const ratio = Math.max(0.35, explodeRatio);
-      const blastDmg = Math.max(this.computeBaseHitDamage() * 0.9, enemy.maxHp * ratio);
+      const blastDmg = Math.max(this.computeBaseHitDamage() * 1.15, enemy.maxHp * ratio);
       this.events.push({
         type: 'explosion',
         x: enemy.x,
         y: enemy.y,
-        radius: 122,
+        radius: 132,
         color: 0xff5a1f,
       });
-      this.damageEnemiesInCircle(enemy.x, enemy.y, 126, blastDmg, {
+      this.damageEnemiesInCircle(enemy.x, enemy.y, 136, blastDmg, {
         allowTriggers: false,
         excludeId: enemy.id,
       });
     }
 
-    // Loot explosion!
     this.dropLootForEnemy(enemy);
   }
 
@@ -2268,7 +2990,14 @@ export class CombatSimulation {
 
       if (e.hitFlashTimer > 0) e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
 
-      // Apply burn DOT
+      // Training dummy stays stationary and passively regens cleanly
+      if (e.tier === 'dummy') {
+        if (e.hp < e.maxHp) {
+          e.hp = Math.min(e.maxHp, e.hp + Math.round(e.maxHp * 0.08 * dt));
+        }
+        continue;
+      }
+
       if (e.burnTimer > 0) {
         e.burnTimer = Math.max(0, e.burnTimer - dt);
         const burnDmg = Math.max(1, Math.round(e.burnDps * dt));
@@ -2280,14 +3009,12 @@ export class CombatSimulation {
         }
       }
 
-      // Decay knockback velocity
       e.x += e.knockbackVx * dt;
       e.y += e.knockbackVy * dt;
       const kbDamp = Math.exp(-10 * dt);
       e.knockbackVx *= kbDamp;
       e.knockbackVy *= kbDamp;
 
-      // Stun / Freeze control
       if (e.stunTimer > 0) {
         e.stunTimer = Math.max(0, e.stunTimer - dt);
         e.vx = 0;
@@ -2298,7 +3025,6 @@ export class CombatSimulation {
       const slowFactor = e.freezeTimer > 0 ? 0.32 : 1.0;
       if (e.freezeTimer > 0) e.freezeTimer = Math.max(0, e.freezeTimer - dt);
 
-      // Boss Phase 2 Enrage at <= 50% HP!
       if (e.tier === 'boss' && (e.bossPhase ?? 1) === 1 && e.hp <= e.maxHp * 0.5) {
         e.bossPhase = 2;
         e.moveSpeed = Math.round(e.moveSpeed * 1.18);
@@ -2313,7 +3039,6 @@ export class CombatSimulation {
         this.events.push({ type: 'screen_shake', intensity: 11, duration: 0.35 });
         this.pushBanner(`警告：${e.name} 进入狂暴二阶段！`, 'red');
 
-        // Summon 2 minions in Phase 2
         if (this.enemies.length + 2 <= MAX_ENEMIES) {
           for (let m = 0; m < 2; m++) {
             const ang = (m === 0 ? -1 : 1) * 1.1;
@@ -2331,7 +3056,6 @@ export class CombatSimulation {
         }
       }
 
-      // Boss / Elite Red-Circle Telegraph Resolution
       if (e.telegraphTimer > 0) {
         e.telegraphTimer -= dt;
         e.vx = 0;
@@ -2354,7 +3078,6 @@ export class CombatSimulation {
             this.damagePlayer(e.attack * 1.65);
           }
 
-          // Boss Phase 2 radial fireballs after telegraph slam!
           if (e.tier === 'boss' && (e.bossPhase ?? 1) >= 2) {
             const orbCount = 8;
             for (let k = 0; k < orbCount; k++) {
@@ -2393,10 +3116,9 @@ export class CombatSimulation {
         e.vy = 0;
       }
 
-      // Soft separation between nearby enemies so swarms read crisply
       for (let j = i - 1; j >= 0; j--) {
         const other = this.enemies[j];
-        if (!other.alive) continue;
+        if (!other.alive || other.tier === 'dummy') continue;
         const ox = e.x - other.x;
         const oy = e.y - other.y;
         const minSep = (e.radius + other.radius) * 0.82;
@@ -2416,11 +3138,9 @@ export class CombatSimulation {
       e.x = clamp(e.x, WALL_MARGIN, room.width - WALL_MARGIN);
       e.y = clamp(e.y, WALL_MARGIN, room.height - WALL_MARGIN);
 
-      // Enemy Attack Execution
       e.attackTimer -= dt * slowFactor;
       if (e.attackTimer <= 0) {
         if (e.tier === 'boss') {
-          // Boss cycles between clear red-circle telegraphs & fire breath volleys
           const telegraphDuration = (e.bossPhase ?? 1) >= 2 ? 1.05 : 1.3;
           e.telegraphMaxTimer = telegraphDuration;
           e.telegraphTimer = telegraphDuration;
@@ -2475,13 +3195,11 @@ export class CombatSimulation {
       });
       this.events.push({ type: 'screen_shake', intensity: 4, duration: 0.1 });
 
-      // `frost_nova` also triggers defensively when taking damage!
       if ((this.stats.activeAffixEffects.frost_nova ?? 0) > 0) {
         this.triggerFrostNova(this.playerX, this.playerY);
       }
     }
 
-    // Zero-penalty revival (DESIGN.md Section 8.1 — NEVER lose any gear or gold!)
     if (this.hp <= 0) {
       this.hp = this.stats.maxHp;
       this.shield = this.maxShield;
@@ -2509,7 +3227,7 @@ export class CombatSimulation {
   }
 
   /* ==========================================================================
-   * LOOT DROPS, GENEROSITY, DRAGON COMPANION & AUTO-PICKUP
+   * LOOT DROPS, 4-STAGE DRAGON COMPANION & AUTO-PICKUP
    * ========================================================================== */
 
   private dropLootForEnemy(enemy: EnemyEntity): void {
@@ -2520,10 +3238,10 @@ export class CombatSimulation {
       (enemy.tier === 'boss' ? 4 : enemy.tier === 'elite' ? 2 : 0);
 
     const greedBonus = (this.stats.activeAffixEffects.greed_hand ?? 0) > 0;
-    const goldMult = (1 + this.stats.goldFind) * (greedBonus && Math.random() < 0.45 ? 2 : 1);
+    const goldMult =
+      (1 + this.stats.goldFind) * (greedBonus && Math.random() < 0.45 ? 2 : 1);
     const goldAmount = Math.max(8, Math.round(enemy.goldValue * goldMult));
 
-    // Gold drop(s)
     const coinBundles = enemy.tier === 'boss' ? 6 : enemy.tier === 'elite' ? 3 : 1;
     for (let i = 0; i < coinBundles; i++) {
       const ang = randRange(0, TWO_PI);
@@ -2538,7 +3256,6 @@ export class CombatSimulation {
       });
     }
 
-    // Generous health orb sustain
     const orbChance =
       enemy.tier === 'boss' ? 1.0 : enemy.tier === 'elite' ? 0.85 : 0.24;
     if (Math.random() < orbChance) {
@@ -2557,8 +3274,8 @@ export class CombatSimulation {
     const effectiveMf = this.stats.magicFind + (greedBonus ? 0.28 : 0);
 
     if (enemy.tier === 'boss') {
-      // Massive 10-12 item loot fountain! Guaranteed Purple, Orange, Red & Dark Gold Set piece!
-      const extraGreedDrops = this.getSetPieceCount('greed_dragon') >= 3 ? 2 : 0;
+      const extraGreedDrops =
+        this.getSetPieceCount('greed_dragon') >= 3 ? randInt(1, 3) : 0;
       const totalItems = randInt(10, 12) + extraGreedDrops;
       const targetSets = CHAPTER_CONFIG[this.chapterId].targetSets;
 
@@ -2603,7 +3320,6 @@ export class CombatSimulation {
         });
       }
 
-      // Bonus Dark Gold Shards & Chapter Sigil
       this.spawnLootDrop({
         kind: 'darkgold_shard',
         x: enemy.x,
@@ -2611,7 +3327,7 @@ export class CombatSimulation {
         vx: randRange(-90, 90),
         vy: randRange(-90, 90),
         rarity: 'darkgold',
-        amount: randInt(4, 8),
+        amount: randInt(5, 9),
       });
       this.spawnLootDrop({
         kind: 'chapter_sigil',
@@ -2623,6 +3339,19 @@ export class CombatSimulation {
         amount: 1,
       });
 
+      // Stage 4 Astral Gold Dragon Pet bonus: spawns a glittering Dragon Treasure Chest!
+      if (this.dragonPet.stage >= 4) {
+        this.spawnLootDrop({
+          kind: 'dragon_chest',
+          x: enemy.x,
+          y: enemy.y,
+          vx: randRange(-85, 85),
+          vy: randRange(-85, 85),
+          rarity: 'darkgold',
+          amount: randInt(3, 5),
+        });
+      }
+
       this.secondsSinceHighDrop = 0;
       this.events.push({ type: 'screen_shake', intensity: 14, duration: 0.45 });
       this.pushBanner(`领主【${enemy.name}】击破！满地神装光柱大爆发！`, 'darkgold');
@@ -2630,10 +3359,12 @@ export class CombatSimulation {
     }
 
     if (enemy.tier === 'elite') {
-      const count = 2 + (Math.random() < 0.65 ? 1 : 0) + (this.getSetPieceCount('greed_dragon') >= 3 ? 1 : 0);
+      const greedExtra =
+        this.getSetPieceCount('greed_dragon') >= 3 ? randInt(1, 3) : 0;
+      const count = 2 + (Math.random() < 0.65 ? 1 : 0) + greedExtra;
       for (let i = 0; i < count; i++) {
         const ang = randRange(0, TWO_PI);
-        const minR: RarityTier = i === 0 ? 'purple' : 'blue';
+        const minR: RarityTier = i === 0 || i >= 3 ? 'purple' : 'blue';
         const item = generateItem({
           itemLevel: ilvl,
           magicFind: effectiveMf + 0.45,
@@ -2656,7 +3387,6 @@ export class CombatSimulation {
       return;
     }
 
-    // Normal mob drops — generous ~42% drop rate + 12s pity for Purple+ dopamine pillar!
     const pityTriggered = this.secondsSinceHighDrop >= 11.5;
     if (pityTriggered || Math.random() < 0.42) {
       const ang = randRange(0, TWO_PI);
@@ -2692,7 +3422,6 @@ export class CombatSimulation {
     amount?: number;
   }): void {
     if (this.lootDrops.length >= MAX_LOOT_DROPS) {
-      // Auto-collect the oldest drop before evicting so nothing is lost
       const oldest = this.lootDrops.shift();
       if (oldest && !oldest.collected) {
         this.collectLootDrop(oldest);
@@ -2708,7 +3437,10 @@ export class CombatSimulation {
       z: 14,
       vx: opts.vx,
       vy: opts.vy,
-      vz: opts.kind === 'item' && RARITY_RANK[opts.rarity] >= 3 ? randRange(275, 360) : randRange(190, 270),
+      vz:
+        opts.kind === 'item' && RARITY_RANK[opts.rarity] >= 3
+          ? randRange(275, 360)
+          : randRange(190, 270),
       rarity: opts.rarity,
       item: opts.item,
       amount: opts.amount,
@@ -2716,12 +3448,18 @@ export class CombatSimulation {
       landed: false,
       magnetized: false,
       collected: false,
-      beamHeight: opts.kind === 'item' ? rCfg.beamHeight : opts.kind === 'darkgold_shard' ? 280 : 0,
+      beamHeight:
+        opts.kind === 'item'
+          ? rCfg.beamHeight
+          : opts.kind === 'dragon_chest'
+            ? 480
+            : opts.kind === 'darkgold_shard'
+              ? 280
+              : 0,
     };
 
     this.lootDrops.push(drop);
 
-    // Epic Red / Dark Gold drop ceremony (DESIGN.md Section 2.3 & 5.1)
     if (opts.kind === 'item' && opts.item && rCfg.epicDropCeremony) {
       this.events.push({
         type: 'epic_drop_flash',
@@ -2737,12 +3475,12 @@ export class CombatSimulation {
   private updateDragonPetAndLoot(dt: number): void {
     const room = this.getCurrentRoom();
 
-    // Update loot parabolic physics & magnetic pickup
     let targetLoot: LootDropEntity | null = null;
     let bestLootDistSq = Infinity;
 
-    const autoVacuumAll = room.cleared && this.roomClearedElapsed > 1.3;
-    const pickupRadius = autoVacuumAll ? 2000 : this.dragonPet.autoLootRadius;
+    const autoVacuumAll =
+      this.dragonPet.stage >= 2 || (room.cleared && this.roomClearedElapsed > 1.3);
+    const pickupRadius = autoVacuumAll ? 2200 : this.dragonPet.autoLootRadius;
 
     for (let i = this.lootDrops.length - 1; i >= 0; i--) {
       const drop = this.lootDrops[i];
@@ -2784,11 +3522,15 @@ export class CombatSimulation {
         } else {
           minDisplaySec = 1.1;
         }
+      } else if (drop.kind === 'dragon_chest') {
+        minDisplaySec = 1.6;
       } else if (drop.kind === 'darkgold_shard') {
         minDisplaySec = 1.25;
       }
       if (
-        (drop.kind === 'item' && !drop.landed && drop.age < 1.35) ||
+        ((drop.kind === 'item' || drop.kind === 'dragon_chest') &&
+          !drop.landed &&
+          drop.age < 1.35) ||
         drop.age < minDisplaySec
       ) {
         continue;
@@ -2819,7 +3561,7 @@ export class CombatSimulation {
       }
     }
 
-    // Companion dragon movement (orbits hero or swoops to grab loot)
+    // Companion dragon movement (swoops toward loot or hovers smoothly beside hero)
     this.dragonPet.targetLootId = targetLoot?.id ?? null;
     const desiredX = targetLoot
       ? targetLoot.x
@@ -2832,35 +3574,122 @@ export class CombatSimulation {
     const pdy = desiredY - this.dragonPet.y;
     const pDist = Math.hypot(pdx, pdy);
     if (pDist > 4) {
-      const petSpeed = targetLoot ? 390 : 300;
+      const petSpeed = targetLoot ? 420 : 310;
       const step = Math.min(pDist, petSpeed * dt);
       this.dragonPet.x += (pdx / pDist) * step;
       this.dragonPet.y += (pdy / pDist) * step;
     }
 
-    // Dragon companion periodic helpful fireball!
+    // 4-Stage Evolving Dragon Breath Attack!
     this.dragonPet.breathTimer -= dt;
     if (this.dragonPet.breathTimer <= 0) {
-      const foe = this.findNearestEnemyTo(this.dragonPet.x, this.dragonPet.y, 340);
+      const range = this.dragonPet.stage >= 3 ? 420 : 340;
+      const foe = this.findNearestEnemyTo(this.dragonPet.x, this.dragonPet.y, range);
       if (foe) {
         this.dragonPet.breathTimer = this.dragonPet.breathCooldown;
-        const ang = angleBetween(this.dragonPet.x, this.dragonPet.y, foe.x, foe.y);
-        this.spawnPlayerProjectile({
-          x: this.dragonPet.x,
-          y: this.dragonPet.y,
-          angle: ang,
-          speed: 520,
-          radius: 15,
-          damage: this.computeBaseHitDamage() * (0.65 + this.dragonPet.stage * 0.25),
-          color: 0xff6b2b,
-          style: 'fireball',
-          pierce: 1,
-          homing: true,
-          maxAge: 1.0,
-          explosiveRadius: 68,
-        });
+        this.executeDragonBreath(foe);
       }
     }
+  }
+
+  private executeDragonBreath(target: EnemyEntity): void {
+    const stage = this.dragonPet.stage;
+    const sx = this.dragonPet.x;
+    const sy = this.dragonPet.y;
+    const ang = angleBetween(sx, sy, target.x, target.y);
+    const baseHit = this.computeBaseHitDamage();
+
+    this.events.push({
+      type: 'dragon_breath',
+      x: sx,
+      y: sy,
+      angle: ang,
+      stage,
+    });
+
+    if (stage === 1) {
+      this.spawnPlayerProjectile({
+        x: sx,
+        y: sy,
+        angle: ang,
+        speed: 520,
+        radius: 15,
+        damage: baseHit * 0.85,
+        color: 0xff6b2b,
+        style: 'fireball',
+        pierce: 1,
+        homing: true,
+        maxAge: 1.0,
+        explosiveRadius: 65,
+      });
+    } else if (stage === 2) {
+      // Stage 2 Armored Wyvern: 75° flame cone sweep
+      const coneRad = 75 * DEG_TO_RAD;
+      for (let i = 0; i < this.enemies.length; i++) {
+        const e = this.enemies[i];
+        if (!e.alive) continue;
+        if (isCircleInSector(e.x, e.y, e.radius, sx, sy, ang, coneRad, 260)) {
+          this.applyDamageToEnemy(e, baseHit * 1.55, {
+            burnDps: baseHit * 0.45,
+            burnSec: 3.0,
+            allowTriggers: false,
+            damageKind: 'burn',
+          });
+        }
+      }
+    } else if (stage === 3) {
+      // Stage 3 Blazing True Dragon: piercing dragonfire beam wave!
+      this.spawnPlayerProjectile({
+        x: sx,
+        y: sy,
+        angle: ang,
+        speed: 740,
+        radius: 34,
+        damage: baseHit * 2.15,
+        color: 0xff4d1a,
+        style: 'wave',
+        pierce: 12,
+        homing: false,
+        maxAge: 0.9,
+        explosiveRadius: 80,
+      });
+    } else {
+      // Stage 4 Astral Gold Divine Dragon: colossal astral-gold beam + nova!
+      this.spawnPlayerProjectile({
+        x: sx,
+        y: sy,
+        angle: ang,
+        speed: 780,
+        radius: 40,
+        damage: baseHit * 2.85,
+        color: 0xfbbf24,
+        style: 'wave',
+        pierce: 16,
+        homing: false,
+        maxAge: 0.95,
+        explosiveRadius: 115,
+      });
+      this.events.push({
+        type: 'explosion',
+        x: target.x,
+        y: target.y,
+        radius: 120,
+        color: 0xfbbf24,
+      });
+      this.damageEnemiesInCircle(target.x, target.y, 125, baseHit * 1.4, {
+        forceCrit: true,
+        allowTriggers: false,
+      });
+    }
+  }
+
+  private collectAllActiveLoot(): void {
+    for (let i = 0; i < this.lootDrops.length; i++) {
+      if (!this.lootDrops[i].collected) {
+        this.collectLootDrop(this.lootDrops[i]);
+      }
+    }
+    this.lootDrops = [];
   }
 
   private collectLootDrop(drop: LootDropEntity): void {
@@ -2940,11 +3769,44 @@ export class CombatSimulation {
       return;
     }
 
+    if (drop.kind === 'dragon_chest') {
+      const count = drop.amount ?? 4;
+      const ilvl = CHAPTER_CONFIG[this.chapterId].baseItemLevel + 6;
+      for (let k = 0; k < count; k++) {
+        const tier: RarityTier = k === 0 ? 'darkgold' : k === 1 ? 'red' : 'orange';
+        const bonusItem = generateItem({
+          itemLevel: ilvl,
+          rarity: tier,
+          magicFind: this.stats.magicFind + 0.5,
+        });
+        this.addItemToInventory(bonusItem);
+        this.runItemsFound += 1;
+      }
+      this.events.push({
+        type: 'explosion',
+        x: this.playerX,
+        y: this.playerY,
+        radius: 160,
+        color: 0xfbbf24,
+      });
+      this.events.push({
+        type: 'loot_picked',
+        kind: 'dragon_chest',
+        rarity: 'darkgold',
+        label: `龙之珍藏宝箱 (+${count} 件高阶神装)`,
+        amount: count,
+      });
+      this.pushBanner(
+        `【星辰彩金神龙】开启龙之珍藏宝箱，额外收获 ${count} 件高阶神装！`,
+        'darkgold',
+      );
+      return;
+    }
+
     if (drop.kind === 'item' && drop.item) {
       const item = drop.item;
       this.runItemsFound += 1;
 
-      // Smart Auto-Filter: dragon devours low-tier loot into gold + dust + pet XP!
       if (
         this.autoFilterRarity &&
         RARITY_RANK[item.rarity] <= RARITY_RANK[this.autoFilterRarity]
@@ -2960,28 +3822,7 @@ export class CombatSimulation {
         return;
       }
 
-      if (this.inventory.length >= INVENTORY_CAPACITY) {
-        // Evict & salvage weakest unlocked non-darkgold item to make room
-        let weakestIdx = -1;
-        let weakestScore = Infinity;
-        for (let i = 0; i < this.inventory.length; i++) {
-          const it = this.inventory[i];
-          if (!it.locked && it.rarity !== 'darkgold' && it.powerScore < weakestScore) {
-            weakestScore = it.powerScore;
-            weakestIdx = i;
-          }
-        }
-        if (weakestIdx !== -1 && item.powerScore > weakestScore) {
-          const removed = this.inventory.splice(weakestIdx, 1)[0];
-          this.applySalvageReward(removed);
-          this.inventory.unshift(item);
-        } else {
-          this.applySalvageReward(item);
-        }
-      } else {
-        this.inventory.unshift(item);
-      }
-
+      this.addItemToInventory(item);
       this.events.push({
         type: 'loot_picked',
         kind: 'item',
@@ -2992,30 +3833,78 @@ export class CombatSimulation {
     }
   }
 
+  private addItemToInventory(item: ItemInstance): void {
+    if (this.inventory.length >= INVENTORY_CAPACITY) {
+      let weakestIdx = -1;
+      let weakestScore = Infinity;
+      for (let i = 0; i < this.inventory.length; i++) {
+        const it = this.inventory[i];
+        if (!it.locked && it.rarity !== 'darkgold' && it.powerScore < weakestScore) {
+          weakestScore = it.powerScore;
+          weakestIdx = i;
+        }
+      }
+      if (weakestIdx !== -1 && item.powerScore > weakestScore) {
+        const removed = this.inventory.splice(weakestIdx, 1)[0];
+        this.applySalvageReward(removed);
+        this.inventory.unshift(item);
+      } else {
+        this.applySalvageReward(item);
+      }
+    } else {
+      this.inventory.unshift(item);
+    }
+  }
+
   private applySalvageReward(item: ItemInstance): void {
     this.gold += item.sellValue;
     this.dust += item.dustValue;
-    this.feedDragonXp(Math.max(10, (RARITY_RANK[item.rarity] + 1) * 14));
+    this.darkGoldShards += getItemSalvageShards(item);
+    this.feedDragonXp(getItemDragonXp(item));
   }
 
   private feedDragonXp(xpGain: number): void {
+    if (xpGain <= 0) return;
+    const prevStage = this.dragonPet.stage;
     this.dragonPet.xp += xpGain;
+
     while (this.dragonPet.xp >= this.dragonPet.xpToNext) {
       this.dragonPet.xp -= this.dragonPet.xpToNext;
       this.dragonPet.level += 1;
-      this.dragonPet.xpToNext = Math.round(this.dragonPet.xpToNext * 1.45);
-      if (this.dragonPet.level >= 9 && this.dragonPet.stage < 4) {
-        this.dragonPet.stage = 4;
-      } else if (this.dragonPet.level >= 6 && this.dragonPet.stage < 3) {
-        this.dragonPet.stage = 3;
-      } else if (this.dragonPet.level >= 3 && this.dragonPet.stage < 2) {
-        this.dragonPet.stage = 2;
+      this.dragonPet.xpToNext = Math.round(this.dragonPet.xpToNext * 1.32);
+
+      const newStage = getDragonStageForLevel(this.dragonPet.level);
+      if (newStage > this.dragonPet.stage) {
+        const spec = DRAGON_STAGE_SPECS[newStage];
+        this.dragonPet.stage = newStage;
+        this.dragonPet.name = spec.name;
+        this.dragonPet.autoLootRadius = spec.autoLootRadius;
+        this.dragonPet.breathCooldown = spec.breathCooldown;
+        this.dragonPet.magicFindBonus = spec.magicFindBonus;
+        this.dragonPet.damageAuraBonus = spec.damageAuraBonus;
       }
-      this.dragonPet.name = DRAGON_STAGE_NAMES[this.dragonPet.stage];
-      this.dragonPet.magicFindBonus = 0.05 * this.dragonPet.stage;
-      this.dragonPet.damageAuraBonus = 0.05 * this.dragonPet.stage;
-      this.dragonPet.autoLootRadius = 180 + this.dragonPet.stage * 55;
+    }
+
+    if (this.dragonPet.stage > prevStage) {
       this.stats = this.recomputeStats(false);
+      this.events.push({
+        type: 'dragon_evolved',
+        x: this.dragonPet.x,
+        y: this.dragonPet.y,
+        stage: this.dragonPet.stage,
+        name: this.dragonPet.name,
+      });
+      this.events.push({
+        type: 'explosion',
+        x: this.dragonPet.x,
+        y: this.dragonPet.y,
+        radius: 150,
+        color: 0xfbbf24,
+      });
+      this.pushBanner(
+        `【小龙进化】蜕变为 ${this.dragonPet.stage}阶 · ${this.dragonPet.name}！`,
+        'darkgold',
+      );
     }
   }
 
@@ -3028,14 +3917,8 @@ export class CombatSimulation {
     enteredFromDir: RoomDirection | null,
     isInitial = false,
   ): void {
-    // Auto-collect any remaining loot in old room so player NEVER loses drops on room swap!
     if (!isInitial && this.lootDrops.length > 0) {
-      for (let i = 0; i < this.lootDrops.length; i++) {
-        if (!this.lootDrops[i].collected) {
-          this.collectLootDrop(this.lootDrops[i]);
-        }
-      }
-      this.lootDrops = [];
+      this.collectAllActiveLoot();
     }
 
     this.currentRoomIndex = roomIndex;
@@ -3088,7 +3971,6 @@ export class CombatSimulation {
 
     if (!room.cleared && this.enemies.length === 0) {
       if (room.currentWave < room.waveCount) {
-        // Spawn next combat wave!
         const nextWaveIdx = room.currentWave;
         room.currentWave += 1;
         this.enemies = spawnWaveEnemies(
@@ -3101,11 +3983,10 @@ export class CombatSimulation {
         room.cleared = true;
         this.roomClearedElapsed = 0;
 
-        // Branching Treasure Room chest eruption!
         if (room.type === 'treasure' && !room.chestOpened) {
           this.openTreasureChest(room);
         } else if (room.type === 'boss') {
-          this.pushBanner('地牢通关！点击「重新开刷」或继续整理神装！', 'darkgold');
+          this.pushBanner('地牢通关！点击「安全回城」锻造强化或再战高难！', 'darkgold');
         }
       }
     }
@@ -3113,7 +3994,6 @@ export class CombatSimulation {
     if (room.cleared) {
       this.roomClearedElapsed += dt;
 
-      // Check open door portals
       if (this.doorCooldown <= 0) {
         const dirs: RoomDirection[] = ['north', 'south', 'east', 'west'];
         for (let i = 0; i < dirs.length; i++) {
@@ -3121,7 +4001,10 @@ export class CombatSimulation {
           const destId = room.doors[dir];
           if (!destId) continue;
           const doorPos = getDoorWorldPosition(room, dir);
-          if (dist(this.playerX, this.playerY, doorPos.x, doorPos.y) <= DOOR_TRIGGER_RADIUS) {
+          if (
+            dist(this.playerX, this.playerY, doorPos.x, doorPos.y) <=
+            DOOR_TRIGGER_RADIUS
+          ) {
             const destIdx = this.rooms.findIndex((r) => r.id === destId);
             if (destIdx !== -1) {
               this.enterRoom(destIdx, oppositeDirection(dir));
@@ -3200,20 +4083,23 @@ export class CombatSimulation {
     const room = this.getCurrentRoom();
     const arch = this.getActiveWeaponArchetype();
     const archMeta = WEAPON_ARCHETYPE_META[arch];
-    const primarySet = this.getPrimaryAwakeningSet();
+    const primarySet = getPrimaryAwakeningSet(this.stats.activeSets);
     const awakeningName = primarySet
       ? DARKGOLD_SET_META[primarySet].awakeningName
       : '光刃超载·星穹觉醒';
 
-    const gridRooms: MinimapRoomSnapshot[] = this.rooms.map((r) => ({
-      id: r.id,
-      gridX: r.gridX,
-      gridY: r.gridY,
-      type: r.type,
-      visited: r.visited,
-      cleared: r.cleared,
-      current: r.index === this.currentRoomIndex,
-    }));
+    const gridRooms: MinimapRoomSnapshot[] =
+      this.mode === 'town'
+        ? []
+        : this.rooms.map((r) => ({
+            id: r.id,
+            gridX: r.gridX,
+            gridY: r.gridY,
+            type: r.type,
+            visited: r.visited,
+            cleared: r.cleared,
+            current: r.index === this.currentRoomIndex,
+          }));
 
     const activeBoss = this.enemies.find((e) => e.alive && e.tier === 'boss') ?? null;
 
@@ -3271,14 +4157,17 @@ export class CombatSimulation {
       inventory: [...this.inventory],
       inventoryCapacity: INVENTORY_CAPACITY,
       dragonPet: { ...this.dragonPet },
-      room: {
-        index: room.index,
-        totalRooms: this.rooms.length,
-        type: room.type,
-        cleared: room.cleared,
-        enemiesRemaining: this.enemies.length,
-        gridRooms,
-      },
+      room:
+        this.mode === 'town'
+          ? null
+          : {
+              index: room.index,
+              totalRooms: this.rooms.length,
+              type: room.type,
+              cleared: room.cleared,
+              enemiesRemaining: this.enemies.length,
+              gridRooms,
+            },
       boss: activeBoss
         ? {
             name: activeBoss.name,
@@ -3340,7 +4229,7 @@ export class CombatSimulation {
   }
 
   private getBladeScale(): number {
-    const bloodBonus = this.bloodBladeStacks * 0.03; // up to +45%
+    const bloodBonus = this.bloodBladeStacks * 0.03;
     const awakeBonus = this.awakeningActive ? 0.22 : 0;
     return Number((1 + bloodBonus + awakeBonus).toFixed(2));
   }
@@ -3355,6 +4244,7 @@ export class CombatSimulation {
   private resolveFootprintKind(): FootprintEffectKind {
     if (this.getSetPieceCount('dragon_sovereign') >= 5) return 'flame';
     if (this.getSetPieceCount('astral_saber') >= 3) return 'plasma';
+    if (this.getSetPieceCount('abyss_reaper') >= 2) return 'ghost_fire';
     const bootsFp = this.equipment.boots?.visual.footprintType;
     if (bootsFp && bootsFp !== 'none') return bootsFp;
     return 'none';
@@ -3367,15 +4257,6 @@ export class CombatSimulation {
       }
     }
     return 0;
-  }
-
-  private getPrimaryAwakeningSet(): DarkGoldSetId | null {
-    for (let i = 0; i < this.stats.activeSets.length; i++) {
-      if (this.stats.activeSets[i].awakeningUnlocked) {
-        return this.stats.activeSets[i].setId;
-      }
-    }
-    return this.stats.activeSets[0]?.setId ?? null;
   }
 
   private findNearestEnemy(maxRange: number): EnemyEntity | null {

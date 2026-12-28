@@ -27,5 +27,39 @@ export {
   calculatePlayerStats,
   createDefaultEnhancements,
   createEmptyLoadout,
+  getSlotFlatEnhancementBonus,
   type DragonStatBonuses,
 } from './StatsCalculator';
+
+export {
+  DARKGOLD_SET_DEFINITIONS,
+  DARKGOLD_SET_ORDER,
+  getPrimaryAwakeningSet,
+  getSetPieceTemplateId,
+  getSetTierSummaries,
+  type DarkGoldSetDefinition,
+  type SetTierSpec,
+  type SetTierStatBonus,
+  type SetTierSummary,
+} from './DarkGoldSets';
+
+export {
+  DRAGON_STAGE_SPECS,
+  craftDarkGoldSetPiece,
+  getBlindBoxCost,
+  getDarkGoldCraftCost,
+  getDragonStageForLevel,
+  getItemDragonXp,
+  getItemSalvageShards,
+  getSlotEnhanceBatchCost,
+  getSlotEnhanceBonus,
+  getSlotEnhanceCost,
+  rollBlindBox,
+  type BlindBoxCost,
+  type BlindBoxRollOptions,
+  type BlindBoxRollResult,
+  type DarkGoldCraftCost,
+  type DragonStageSpec,
+  type SlotEnhanceBonusSummary,
+  type SlotEnhanceCost,
+} from './TownEconomy';
