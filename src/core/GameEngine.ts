@@ -1,0 +1,726 @@
+import { Application, Container, type Ticker } from 'pixi.js';
+import {
+  CombatSimulation,
+  type CombatEvent,
+  type CombatInput,
+} from '../combat';
+import { PERF_BUDGETS } from '../config/constants';
+import {
+  DungeonMapRenderer,
+  PaperDoll,
+  VfxEngine,
+  createGlowTextureAtlas,
+  destroyGlowTextureAtlas,
+  type GlowTextureAtlas,
+} from '../render';
+import type {
+  DifficultyId,
+  DungeonChapterId,
+  EquipSlot,
+  RarityTier,
+  UiSnapshot,
+  Vec2,
+} from '../types';
+import { clamp, damp, randRange } from '../utils/math';
+import { PerfMonitor } from '../utils/perf';
+import { InputManager } from './InputManager';
+
+export interface GameEngineCallbacks {
+  onSnapshot: (snapshot: UiSnapshot) => void;
+  onToggleEquipment?: () => void;
+  onEscape?: () => void;
+}
+
+/**
+ * Main PixiJS v8 + CombatSimulation + PaperDoll + VfxEngine integration controller.
+ *
+ * Responsibilities:
+ * - React StrictMode-safe async PixiJS WebGL initialization and teardown.
+ * - Smooth damped camera follow with room bounds, damped screen shake, and hitstop frames.
+ * - Dispatches every CombatEvent to VfxEngine & PaperDoll (0ms loadout swap latency!).
+ * - Pushes throttled ~10Hz UiSnapshot updates (+ immediate push on discrete UI actions)
+ *   so React NEVER re-renders at 60FPS.
+ */
+export class GameEngine {
+  private readonly host: HTMLElement;
+  private readonly callbacks: GameEngineCallbacks;
+
+  private readonly sim: CombatSimulation;
+  private readonly perfMonitor: PerfMonitor;
+
+  private app: Application | null = null;
+  private atlas: GlowTextureAtlas | null = null;
+  private worldContainer: Container | null = null;
+  private mapRenderer: DungeonMapRenderer | null = null;
+  private paperDoll: PaperDoll | null = null;
+  private vfx: VfxEngine | null = null;
+  private inputManager: InputManager | null = null;
+
+  private initialized = false;
+  private destroyed = false;
+  private modalOpen = false;
+
+  // Timing, camera, shake & hitstop
+  private elapsedSec = 0;
+  private snapshotAccumMs = 0;
+  private snapshotDirty = true;
+  private hitstopTimer = 0;
+
+  private camX = 0;
+  private camY = 0;
+  private cameraInitialized = false;
+
+  private shakeIntensity = 0;
+  private shakeTimer = 0;
+  private shakeMaxDuration = 0.001;
+
+  // Reusable zero-allocation scratch structures for 60FPS ticker
+  private readonly combatInputScratch: CombatInput = {
+    moveDir: { x: 0, y: 0 },
+    manualAttackHeld: false,
+    aimWorldPos: null,
+  };
+  private readonly aimWorldScratch: Vec2 = { x: 0, y: 0 };
+  private readonly perfCountsScratch = {
+    activeParticles: 0,
+    activeEnemies: 0,
+    activeLootBeams: 0,
+    activeDamageNumbers: 0,
+  };
+
+  constructor(host: HTMLElement, callbacks: GameEngineCallbacks) {
+    this.host = host;
+    this.callbacks = callbacks;
+    this.sim = new CombatSimulation('ch1_goblin_mine', 'normal');
+    this.perfMonitor = new PerfMonitor(60);
+  }
+
+  /** Async PixiJS v8 boot with React StrictMode double-mount safety */
+  async init(): Promise<void> {
+    if (this.destroyed || this.initialized) {
+      return;
+    }
+
+    const app = new Application();
+    await app.init({
+      resizeTo: this.host,
+      antialias: true,
+      backgroundColor: 0x0b0d14,
+      preference: 'webgl',
+      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      autoDensity: true,
+    });
+
+    // React StrictMode may call destroy() while app.init() is still resolving!
+    if (this.destroyed) {
+      try {
+        app.destroy(true, { children: true });
+      } catch {
+        // Ignore teardown race errors on aborted init
+      }
+      return;
+    }
+
+    this.app = app;
+
+    // Ensure host contains only our live canvas
+    while (this.host.firstChild) {
+      this.host.removeChild(this.host.firstChild);
+    }
+    this.host.appendChild(app.canvas);
+
+    // Build procedural texture atlas & rendering subsystems
+    const atlas = createGlowTextureAtlas();
+    const worldContainer = new Container();
+    worldContainer.label = 'world-root';
+
+    const mapRenderer = new DungeonMapRenderer(atlas);
+    const paperDoll = new PaperDoll(atlas);
+    const vfx = new VfxEngine(atlas);
+
+    // Mount world layers in exact 2.5D depth order
+    worldContainer.addChild(
+      mapRenderer.floorLayer,
+      vfx.groundLayer,
+      mapRenderer.lootLayer,
+      mapRenderer.entityLayer,
+      vfx.midLayer,
+      vfx.topLayer,
+    );
+
+    // Place PaperDoll inside mapRenderer.entityLayer (sortableChildren=true) for 2.5D Y-sorting!
+    mapRenderer.entityLayer.addChild(paperDoll.container);
+
+    // Mount world & screen-space vignette layer on PixiJS stage
+    app.stage.addChild(worldContainer);
+    app.stage.addChild(vfx.screenLayer);
+
+    this.atlas = atlas;
+    this.worldContainer = worldContainer;
+    this.mapRenderer = mapRenderer;
+    this.paperDoll = paperDoll;
+    this.vfx = vfx;
+
+    // Attach unified InputManager
+    this.inputManager = new InputManager(
+      this.host,
+      {
+        onDodge: () => {
+          this.triggerDodge();
+        },
+        onWeaponSkill: () => {
+          this.triggerWeaponSkill();
+        },
+        onAwakening: () => {
+          this.triggerAwakening();
+        },
+        onToggleAutoAttack: () => {
+          this.toggleAutoAttack();
+        },
+        onToggleEquipment: () => {
+          this.callbacks.onToggleEquipment?.();
+        },
+        onQuickEquip: () => {
+          this.quickEquipBestUpgrade();
+        },
+        onEscape: () => {
+          this.callbacks.onEscape?.();
+        },
+      },
+      (sx, sy) => ({
+        x: sx - (this.worldContainer?.x ?? 0),
+        y: sy - (this.worldContainer?.y ?? 0),
+      }),
+    );
+
+    this.inputManager.setUiBlocked(this.modalOpen);
+    this.sim.setPaused(this.modalOpen);
+
+    // Drain constructor bootstrap events (initial room_changed & loadout_changed)
+    this.consumeCombatEvents();
+
+    // Sync initial hero transform & camera immediately
+    const room = this.sim.getCurrentRoom();
+    const player = this.sim.getPlayerState();
+    paperDoll.container.position.set(player.x, player.y);
+    paperDoll.container.zIndex = player.y;
+    paperDoll.setFacing(player.facing);
+    this.snapCameraToPlayer();
+
+    // Sync first visual frame so there is no empty flash
+    mapRenderer.syncEnemies(this.sim.getEnemies(), 0, 0);
+    mapRenderer.syncLootDrops(this.sim.getLootDrops(), 0);
+    mapRenderer.update(0, 0, room.cleared);
+
+    this.initialized = true;
+    this.pushUiSnapshot();
+
+    app.ticker.add(this.handleTick);
+  }
+
+  /** Cleanly stops ticker, detaches listeners, and releases all PixiJS GPU resources */
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+
+    if (this.inputManager) {
+      this.inputManager.destroy();
+      this.inputManager = null;
+    }
+
+    if (this.app) {
+      this.app.ticker.remove(this.handleTick);
+    }
+
+    if (this.paperDoll) {
+      this.paperDoll.container.removeFromParent();
+      this.paperDoll.destroy();
+      this.paperDoll = null;
+    }
+
+    if (this.vfx) {
+      this.vfx.destroy();
+      this.vfx = null;
+    }
+
+    if (this.mapRenderer) {
+      this.mapRenderer.destroy();
+      this.mapRenderer = null;
+    }
+
+    if (this.atlas) {
+      destroyGlowTextureAtlas(this.atlas);
+      this.atlas = null;
+    }
+
+    if (this.app) {
+      const canvas = this.app.canvas;
+      try {
+        this.app.destroy(true, { children: true });
+      } catch {
+        // Guard against double-destroy inside dev HMR / StrictMode
+      }
+      if (canvas && canvas.parentElement === this.host) {
+        this.host.removeChild(canvas);
+      }
+      this.app = null;
+    }
+
+    this.worldContainer = null;
+    this.initialized = false;
+  }
+
+  /* ==========================================================================
+   * PUBLIC UI & GAMEPLAY ACTION API
+   * ========================================================================== */
+
+  setModalOpen(open: boolean): void {
+    this.modalOpen = open;
+    this.inputManager?.setUiBlocked(open);
+    this.sim.setPaused(open);
+    this.pushUiSnapshot();
+  }
+
+  equipItem(uid: string): boolean {
+    const changed = this.sim.equipItem(uid);
+    if (changed) {
+      this.consumeCombatEvents();
+      this.pushUiSnapshot();
+    }
+    return changed;
+  }
+
+  unequipSlot(slot: EquipSlot): boolean {
+    const changed = this.sim.unequipSlot(slot);
+    if (changed) {
+      this.consumeCombatEvents();
+      this.pushUiSnapshot();
+    }
+    return changed;
+  }
+
+  equipBestAll(): number {
+    const count = this.sim.equipBestAll();
+    if (count > 0) {
+      this.consumeCombatEvents();
+      this.pushUiSnapshot();
+    }
+    return count;
+  }
+
+  quickEquipBestUpgrade(): boolean {
+    const changed = this.sim.quickEquipBestUpgrade();
+    if (changed) {
+      this.consumeCombatEvents();
+      this.pushUiSnapshot();
+    }
+    return changed;
+  }
+
+  salvageItem(uid: string): boolean {
+    const changed = this.sim.salvageItem(uid);
+    if (changed) {
+      this.consumeCombatEvents();
+      this.pushUiSnapshot();
+    }
+    return changed;
+  }
+
+  salvageBelowRarity(maxRarity: RarityTier): number {
+    const count = this.sim.salvageBelowRarity(maxRarity);
+    if (count > 0) {
+      this.consumeCombatEvents();
+      this.pushUiSnapshot();
+    }
+    return count;
+  }
+
+  setAutoAttack(enabled: boolean): void {
+    this.sim.setAutoAttack(enabled);
+    this.pushUiSnapshot();
+  }
+
+  toggleAutoAttack(): void {
+    const current = this.sim.buildUiSnapshot(this.perfMonitor.getMetrics()).autoAttackEnabled;
+    this.sim.setAutoAttack(!current);
+    this.pushUiSnapshot();
+  }
+
+  setAutoSkillQ(enabled: boolean): void {
+    this.sim.setAutoSkillQ(enabled);
+    this.pushUiSnapshot();
+  }
+
+  toggleAutoSkillQ(): void {
+    const current = this.sim.buildUiSnapshot(this.perfMonitor.getMetrics()).autoSkillQEnabled;
+    this.sim.setAutoSkillQ(!current);
+    this.pushUiSnapshot();
+  }
+
+  setAutoFilterRarity(rarity: RarityTier | null): void {
+    this.sim.setAutoFilterRarity(rarity);
+    this.pushUiSnapshot();
+  }
+
+  restartDungeon(chapterId?: DungeonChapterId, difficulty?: DifficultyId): void {
+    this.hitstopTimer = 0;
+    this.shakeIntensity = 0;
+    this.shakeTimer = 0;
+    this.vfx?.clear();
+    this.sim.restartDungeon(chapterId, difficulty);
+    this.consumeCombatEvents();
+    this.snapCameraToPlayer();
+    this.pushUiSnapshot();
+  }
+
+  triggerDodge(): boolean {
+    const input = this.inputManager?.getState();
+    const ok = this.sim.triggerDodge(input?.moveDir);
+    if (ok) {
+      this.consumeCombatEvents();
+      this.pushUiSnapshot();
+    }
+    return ok;
+  }
+
+  triggerWeaponSkill(): boolean {
+    const input = this.inputManager?.getState();
+    const aim = input && input.hasMouseMoved ? input.aimWorldPos : null;
+    const ok = this.sim.triggerWeaponSkill(aim);
+    if (ok) {
+      this.consumeCombatEvents();
+      this.pushUiSnapshot();
+    }
+    return ok;
+  }
+
+  triggerAwakening(): boolean {
+    const ok = this.sim.triggerAwakening();
+    if (ok) {
+      this.consumeCombatEvents();
+      this.pushUiSnapshot();
+    }
+    return ok;
+  }
+
+  spawnTestLootBurst(): void {
+    this.sim.spawnTestLootBurst();
+    this.consumeCombatEvents();
+    this.pushUiSnapshot();
+  }
+
+  /* ==========================================================================
+   * 60FPS MAIN TICKER LOOP
+   * ========================================================================== */
+
+  private readonly handleTick = (ticker: Ticker): void => {
+    if (
+      this.destroyed ||
+      !this.app ||
+      !this.mapRenderer ||
+      !this.paperDoll ||
+      !this.vfx ||
+      !this.worldContainer
+    ) {
+      return;
+    }
+
+    const rawDeltaMs = ticker.deltaMS;
+    const dt = Math.min(rawDeltaMs * 0.001, PERF_BUDGETS.MAX_DELTA_SEC);
+    this.elapsedSec += dt;
+
+    // 1. Poll input into zero-allocation scratch struct
+    if (this.inputManager) {
+      const input = this.inputManager.getState();
+      this.combatInputScratch.moveDir.x = input.moveDir.x;
+      this.combatInputScratch.moveDir.y = input.moveDir.y;
+      this.combatInputScratch.manualAttackHeld = input.manualAttackHeld;
+      if (input.hasMouseMoved) {
+        this.aimWorldScratch.x = input.aimWorldPos.x;
+        this.aimWorldScratch.y = input.aimWorldPos.y;
+        this.combatInputScratch.aimWorldPos = this.aimWorldScratch;
+      } else {
+        this.combatInputScratch.aimWorldPos = null;
+      }
+    }
+
+    // 2. Step simulation (honoring short impact hitstop freeze frames)
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+    } else {
+      this.sim.update(dt, this.combatInputScratch);
+    }
+
+    // 3. Consume & dispatch all structured CombatEvents to VfxEngine & PaperDoll
+    this.consumeCombatEvents();
+
+    // 4. Sync PaperDoll, DungeonMap, Projectiles, OrbitSwords & VFX
+    const player = this.sim.getPlayerState();
+    const room = this.sim.getCurrentRoom();
+    const enemies = this.sim.getEnemies();
+    const drops = this.sim.getLootDrops();
+
+    this.paperDoll.container.position.set(player.x, player.y);
+    this.paperDoll.container.zIndex = player.y;
+    this.paperDoll.container.alpha = player.isDodging ? 0.62 : 1.0;
+    this.paperDoll.setFacing(player.facing);
+    this.paperDoll.setBladeScale(player.bladeScale);
+    this.paperDoll.update(
+      dt,
+      !this.modalOpen && player.isMoving,
+      this.elapsedSec,
+      player.awakeningActive,
+    );
+
+    const visualDt = this.modalOpen ? 0 : dt;
+    this.mapRenderer.syncEnemies(enemies, visualDt, this.elapsedSec);
+    this.mapRenderer.syncLootDrops(drops, this.elapsedSec);
+    this.mapRenderer.update(dt, this.elapsedSec, room.cleared);
+
+    this.vfx.syncProjectiles(this.sim.getProjectiles(), visualDt);
+    this.vfx.syncOrbitSwords(this.sim.getOrbitSwords());
+
+    const budget = this.perfMonitor.getBudget();
+    this.vfx.update(
+      this.modalOpen ? dt * 0.25 : dt,
+      budget,
+      this.app.screen.width,
+      this.app.screen.height,
+    );
+
+    // 5. Smooth camera follow & damped screen shake
+    this.updateCamera(dt, player.x, player.y, room.width, room.height);
+
+    // 6. Record rolling performance telemetry (zero GC)
+    const vfxMetrics = this.vfx.getMetrics();
+    this.perfCountsScratch.activeParticles = vfxMetrics.activeParticles;
+    this.perfCountsScratch.activeEnemies = enemies.length;
+    this.perfCountsScratch.activeLootBeams = this.mapRenderer.getActiveLootBeamCount();
+    this.perfCountsScratch.activeDamageNumbers = vfxMetrics.activeDamageNumbers;
+    this.perfMonitor.recordFrame(rawDeltaMs, this.perfCountsScratch);
+
+    // 7. Throttled ~10Hz HUD snapshot push (+ immediate flush on discrete events)
+    this.snapshotAccumMs += rawDeltaMs;
+    if (this.snapshotDirty || this.snapshotAccumMs >= PERF_BUDGETS.UI_SNAPSHOT_INTERVAL_MS) {
+      this.snapshotAccumMs = 0;
+      this.snapshotDirty = false;
+      this.pushUiSnapshot();
+    }
+  };
+
+  /* ==========================================================================
+   * COMBAT EVENT DISPATCH
+   * ========================================================================== */
+
+  private consumeCombatEvents(): void {
+    const events: CombatEvent[] = this.sim.drainEvents();
+    if (events.length === 0) return;
+
+    const vfx = this.vfx;
+    const doll = this.paperDoll;
+    const map = this.mapRenderer;
+    const budget = this.perfMonitor.getBudget();
+
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      switch (ev.type) {
+        case 'slash_arc': {
+          doll?.triggerSwing(
+            ev.angle,
+            ev.archetype,
+            ev.durationSec,
+            ev.bladeScale,
+          );
+          vfx?.spawnSlashArc(
+            ev.x,
+            ev.y,
+            ev.angle,
+            ev.radius,
+            ev.arcDeg,
+            ev.color,
+            ev.width,
+            ev.isDouble,
+          );
+          break;
+        }
+        case 'hit_sparks': {
+          const scaledCount = this.perfMonitor.scaleParticleCount(ev.count, 'normal');
+          vfx?.spawnHitSparks(ev.x, ev.y, ev.color, scaledCount);
+          break;
+        }
+        case 'chain_lightning': {
+          vfx?.spawnChainLightning(ev.points, ev.color);
+          break;
+        }
+        case 'meteor': {
+          vfx?.spawnMeteor(ev.x, ev.y, ev.radius, ev.color);
+          break;
+        }
+        case 'frost_nova': {
+          vfx?.spawnFrostNova(ev.x, ev.y, ev.radius);
+          break;
+        }
+        case 'explosion': {
+          vfx?.spawnExplosion(ev.x, ev.y, ev.radius, ev.color);
+          break;
+        }
+        case 'damage_number': {
+          vfx?.spawnDamageNumber(ev.x, ev.y, ev.text, ev.kind, ev.color, ev.scale);
+          break;
+        }
+        case 'footprint': {
+          if (budget.enableFootprints) {
+            vfx?.spawnFootprint(ev.x, ev.y, ev.kind);
+          }
+          break;
+        }
+        case 'epic_drop_flash': {
+          if (budget.enableScreenFlash) {
+            vfx?.spawnEpicDropFlash(ev.color);
+          }
+          this.snapshotDirty = true;
+          break;
+        }
+        case 'awakening_burst': {
+          vfx?.spawnAwakeningBurst(ev.x, ev.y, ev.color);
+          this.snapshotDirty = true;
+          break;
+        }
+        case 'screen_shake': {
+          if (ev.intensity >= this.shakeIntensity || this.shakeTimer <= 0) {
+            this.shakeIntensity = Math.max(this.shakeIntensity, ev.intensity);
+            this.shakeTimer = Math.max(this.shakeTimer, ev.duration);
+            this.shakeMaxDuration = Math.max(this.shakeTimer, 0.05);
+          }
+          break;
+        }
+        case 'hitstop': {
+          this.hitstopTimer = Math.max(this.hitstopTimer, clamp(ev.duration, 0, 0.055));
+          break;
+        }
+        case 'room_changed': {
+          const room = this.sim.getCurrentRoom();
+          map?.loadRoom(room, ev.chapterId);
+          vfx?.clear();
+          this.snapCameraToPlayer();
+          this.snapshotDirty = true;
+          break;
+        }
+        case 'loot_picked': {
+          this.snapshotDirty = true;
+          break;
+        }
+        case 'loadout_changed': {
+          // 0ms real-time Paper Doll update on dungeon hero!
+          doll?.setLoadout(ev.equipment, ev.activeSets);
+          this.snapshotDirty = true;
+          break;
+        }
+      }
+    }
+  }
+
+  /* ==========================================================================
+   * CAMERA & UI SNAPSHOT BRIDGE
+   * ========================================================================== */
+
+  private snapCameraToPlayer(): void {
+    if (!this.app || !this.worldContainer) return;
+    const player = this.sim.getPlayerState();
+    const room = this.sim.getCurrentRoom();
+    const target = this.computeCameraTarget(
+      player.x,
+      player.y,
+      room.width,
+      room.height,
+      this.app.screen.width,
+      this.app.screen.height,
+    );
+    this.camX = target.x;
+    this.camY = target.y;
+    this.cameraInitialized = true;
+    this.worldContainer.position.set(
+      Math.round(this.app.screen.width * 0.5 - this.camX),
+      Math.round(this.app.screen.height * 0.5 - this.camY),
+    );
+  }
+
+  private computeCameraTarget(
+    px: number,
+    py: number,
+    roomW: number,
+    roomH: number,
+    viewW: number,
+    viewH: number,
+  ): Vec2 {
+    const padX = 76;
+    const padY = 64;
+    let tx: number;
+    let ty: number;
+
+    if (roomW + padX * 2 <= viewW) {
+      tx = roomW * 0.5;
+    } else {
+      const minX = viewW * 0.5 - padX;
+      const maxX = roomW - viewW * 0.5 + padX;
+      tx = clamp(px, minX, maxX);
+    }
+
+    if (roomH + padY * 2 <= viewH) {
+      ty = roomH * 0.5;
+    } else {
+      const minY = viewH * 0.5 - padY;
+      const maxY = roomH - viewH * 0.5 + padY;
+      ty = clamp(py, minY, maxY);
+    }
+
+    return { x: tx, y: ty };
+  }
+
+  private updateCamera(
+    dt: number,
+    playerX: number,
+    playerY: number,
+    roomW: number,
+    roomH: number,
+  ): void {
+    if (!this.app || !this.worldContainer) return;
+    const viewW = this.app.screen.width;
+    const viewH = this.app.screen.height;
+    const target = this.computeCameraTarget(playerX, playerY, roomW, roomH, viewW, viewH);
+
+    if (!this.cameraInitialized) {
+      this.camX = target.x;
+      this.camY = target.y;
+      this.cameraInitialized = true;
+    } else {
+      this.camX = damp(this.camX, target.x, 9.5, dt);
+      this.camY = damp(this.camY, target.y, 9.5, dt);
+    }
+
+    let shakeX = 0;
+    let shakeY = 0;
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      const decay = this.shakeTimer / Math.max(0.05, this.shakeMaxDuration);
+      const amp = this.shakeIntensity * decay;
+      shakeX = randRange(-amp, amp);
+      shakeY = randRange(-amp, amp);
+      if (this.shakeTimer <= 0) {
+        this.shakeIntensity = 0;
+      }
+    }
+
+    this.worldContainer.position.set(
+      Math.round(viewW * 0.5 - this.camX + shakeX),
+      Math.round(viewH * 0.5 - this.camY + shakeY),
+    );
+  }
+
+  private pushUiSnapshot(): void {
+    if (this.destroyed) return;
+    const metrics = this.perfMonitor.getMetrics();
+    const snapshot = this.sim.buildUiSnapshot(metrics);
+    this.callbacks.onSnapshot(snapshot);
+  }
+}

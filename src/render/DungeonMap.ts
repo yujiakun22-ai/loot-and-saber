@@ -1,0 +1,1355 @@
+import { Container, Graphics, Sprite } from 'pixi.js';
+import { CHAPTER_CONFIG, RARITY_CONFIG, RARITY_RANK } from '../config/constants';
+import type {
+  DungeonChapterId,
+  DungeonRoom,
+  EnemyEntity,
+  EnemyType,
+  EquipSlot,
+  LootDropEntity,
+  RoomDirection,
+} from '../types';
+import { clamp, TWO_PI } from '../utils/math';
+import type { GlowTextureAtlas } from './GlowTextures';
+
+const WALL_TOP_THICK = 52;
+const WALL_SIDE_THICK = 34;
+const WALL_BOTTOM_THICK = 34;
+const TILE_SIZE = 64;
+
+function hash2D(x: number, y: number): number {
+  let h = (x * 374761393 + y * 668265263) ^ 0x5bf03635;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+
+function darkenHex(hex: number, factor: number): number {
+  const r = Math.max(0, Math.min(255, Math.round(((hex >> 16) & 0xff) * factor)));
+  const g = Math.max(0, Math.min(255, Math.round(((hex >> 8) & 0xff) * factor)));
+  const b = Math.max(0, Math.min(255, Math.round((hex & 0xff) * factor)));
+  return (r << 16) | (g << 8) | b;
+}
+
+function lightenHex(hex: number, amount: number): number {
+  const r = Math.min(255, Math.round(((hex >> 16) & 0xff) + (255 - ((hex >> 16) & 0xff)) * amount));
+  const g = Math.min(255, Math.round(((hex >> 8) & 0xff) + (255 - ((hex >> 8) & 0xff)) * amount));
+  const b = Math.min(255, Math.round((hex & 0xff) + (255 - (hex & 0xff)) * amount));
+  return (r << 16) | (g << 8) | b;
+}
+
+interface TorchNode {
+  halo: Sprite;
+  flame: Sprite;
+  phase: number;
+  baseScale: number;
+}
+
+interface DoorNode {
+  direction: RoomDirection;
+  container: Container;
+  sealedGfx: Graphics;
+  openPortalGlow: Sprite;
+  openPortalRing: Sprite;
+  openChevronGfx: Graphics;
+}
+
+interface EnemyVisualRig {
+  id: string;
+  type: EnemyType;
+  tier: EnemyEntity['tier'];
+  container: Container;
+  shadow: Graphics;
+  eliteGlow: Sprite;
+  eliteRing: Sprite;
+  bodyRoot: Container;
+  wingLeft: Graphics | null;
+  wingRight: Graphics | null;
+  bodyGfx: Graphics;
+  flashGfx: Graphics;
+  statusGlow: Sprite;
+  hpBarContainer: Container;
+  hpBarBg: Graphics;
+  hpBarFill: Graphics;
+  hpBarWidth: number;
+  lastHpRatio: number;
+  baseRadius: number;
+}
+
+interface TelegraphNode {
+  gfx: Graphics;
+  ring: Sprite;
+}
+
+interface LootVisualNode {
+  id: string;
+  container: Container;
+  shadow: Graphics;
+  groundHalo: Sprite;
+  groundRing: Sprite;
+  beamOuter: Sprite;
+  beamMain: Sprite;
+  beamCore: Sprite;
+  starFlare: Sprite;
+  iconContainer: Container;
+  iconGfx: Graphics;
+  rarity: LootDropEntity['rarity'];
+  kind: LootDropEntity['kind'];
+  hasBeam: boolean;
+  beamTargetHeight: number;
+  beamTargetWidth: number;
+  beamBaseAlpha: number;
+  isDualColor: boolean;
+}
+
+/* ============================================================================
+ * Stylized Q-Art Procedural Enemy Drawing Helpers
+ * ============================================================================ */
+
+function drawEnemyBody(
+  body: Graphics,
+  flash: Graphics,
+  wingLeft: Graphics | null,
+  wingRight: Graphics | null,
+  type: EnemyType,
+  radius: number,
+  isElite: boolean,
+): void {
+  body.clear();
+  flash.clear();
+  if (wingLeft) wingLeft.clear();
+  if (wingRight) wingRight.clear();
+
+  const s = clamp(radius / 22, 0.72, 2.8);
+
+  const outline = isElite ? 0xc084fc : 0x0b0f1a;
+  const outlineW = isElite ? 2.4 : 1.8;
+
+  switch (type) {
+    case 'goblin': {
+      // Cute fierce green goblin with giant pointy ears & club
+      body.poly([-14 * s, -15 * s, -26 * s, -22 * s, -11 * s, -8 * s]).fill({ color: 0x4d7c0f }).stroke({ color: outline, width: 1.5 });
+      body.poly([14 * s, -15 * s, 26 * s, -22 * s, 11 * s, -8 * s]).fill({ color: 0x4d7c0f }).stroke({ color: outline, width: 1.5 });
+      // Body tunic
+      body.roundRect(-10 * s, -7 * s, 20 * s, 16 * s, 5 * s).fill({ color: 0x78350f }).stroke({ color: outline, width: outlineW });
+      // Chibi goblin head
+      body.circle(0, -16 * s, 12.5 * s).fill({ color: 0x65a30d }).stroke({ color: outline, width: outlineW });
+      // Mischievous yellow eyes
+      body.ellipse(-4 * s, -16 * s, 2.8 * s, 2.2 * s).fill({ color: 0xfef08a });
+      body.ellipse(5 * s, -16 * s, 2.8 * s, 2.2 * s).fill({ color: 0xfef08a });
+      body.circle(-3.5 * s, -16 * s, 1.1 * s).fill({ color: 0x991b1b });
+      body.circle(5.5 * s, -16 * s, 1.1 * s).fill({ color: 0x991b1b });
+      // Spiky wooden club in right hand
+      body.poly([11 * s, -2 * s, 22 * s, -15 * s, 26 * s, -11 * s, 15 * s, 2 * s]).fill({ color: 0x92400e }).stroke({ color: 0x451a03, width: 1.5 });
+
+      flash.circle(0, -14 * s, 14 * s).fill({ color: 0xffffff });
+      flash.roundRect(-11 * s, -7 * s, 22 * s, 17 * s, 5 * s).fill({ color: 0xffffff });
+      break;
+    }
+
+    case 'slime': {
+      // Bouncy translucent emerald/gold cave slime with glossy highlight
+      body.poly([
+        -16 * s, 6 * s,
+        -15 * s, -7 * s,
+        -8 * s, -17 * s,
+        0, -19 * s,
+        8 * s, -17 * s,
+        15 * s, -7 * s,
+        16 * s, 6 * s,
+      ])
+        .fill({ color: isElite ? 0xa855f7 : 0x22c55e, alpha: 0.88 })
+        .stroke({ color: isElite ? 0xf5d0fe : 0x86efac, width: 2.2 });
+      // Glossy highlight bubble
+      body.ellipse(-6 * s, -10 * s, 4.2 * s, 2.5 * s).fill({ color: 0xffffff, alpha: 0.72 });
+      // Cute fierce slime eyes
+      body.circle(-4.5 * s, -3 * s, 2.4 * s).fill({ color: 0x052e16 });
+      body.circle(5 * s, -3 * s, 2.4 * s).fill({ color: 0x052e16 });
+      body.circle(-3.8 * s, -3.8 * s, 0.9 * s).fill({ color: 0xffffff });
+      body.circle(5.7 * s, -3.8 * s, 0.9 * s).fill({ color: 0xffffff });
+
+      flash.ellipse(0, -5 * s, 16 * s, 14 * s).fill({ color: 0xffffff });
+      break;
+    }
+
+    case 'skeleton': {
+      // Crisp bone-white skeleton warrior with glowing cyan eye pinpricks + sword & shield
+      body.roundRect(-9 * s, -6 * s, 18 * s, 15 * s, 4 * s).fill({ color: 0x334155 }).stroke({ color: outline, width: 1.6 });
+      // Ribcage stripes
+      for (let r = -3; r <= 3; r += 3) {
+        body.moveTo(-6 * s, r * s).lineTo(6 * s, r * s).stroke({ color: 0xe2e8f0, width: 1.8 * s });
+      }
+      // Ivory skull
+      body.circle(0, -17 * s, 11.5 * s).fill({ color: 0xf1f5f9 }).stroke({ color: outline, width: outlineW });
+      body.roundRect(-5.5 * s, -9 * s, 11 * s, 5 * s, 2 * s).fill({ color: 0xe2e8f0 });
+      // Hollow eye sockets + eerie blue soul flame
+      body.circle(-4 * s, -17 * s, 3 * s).fill({ color: 0x0f172a });
+      body.circle(4.5 * s, -17 * s, 3 * s).fill({ color: 0x0f172a });
+      body.circle(-4 * s, -17 * s, 1.3 * s).fill({ color: 0x38bdf8 });
+      body.circle(4.5 * s, -17 * s, 1.3 * s).fill({ color: 0x38bdf8 });
+      // Rusted blade & buckler
+      body.circle(-13 * s, -1 * s, 7.5 * s).fill({ color: 0x64748b }).stroke({ color: 0x94a3b8, width: 1.8 });
+      body.poly([12 * s, 0, 24 * s, -16 * s, 26 * s, -12 * s, 15 * s, 3 * s]).fill({ color: 0xcbd5e1 });
+
+      flash.circle(0, -16 * s, 12.5 * s).fill({ color: 0xffffff });
+      flash.roundRect(-10 * s, -6 * s, 20 * s, 16 * s, 4 * s).fill({ color: 0xffffff });
+      break;
+    }
+
+    case 'necromancer':
+    case 'boss_death_lord': {
+      const isLord = type === 'boss_death_lord';
+      // Hooded dark violet warlock + glowing arcane skull staff
+      body.poly([-14 * s, 11 * s, -11 * s, -12 * s, 0, -28 * s, 11 * s, -12 * s, 14 * s, 11 * s])
+        .fill({ color: isLord ? 0x1e1038 : 0x3b0764 })
+        .stroke({ color: isLord ? 0xf43f5e : 0xa855f7, width: 2.2 });
+      // Shadowed face under hood + piercing glowing eyes
+      body.circle(0, -15 * s, 8.5 * s).fill({ color: 0x07040d });
+      body.circle(-3.2 * s, -15 * s, 2.1 * s).fill({ color: isLord ? 0xf43f5e : 0x2dd4bf });
+      body.circle(3.8 * s, -15 * s, 2.1 * s).fill({ color: isLord ? 0xf43f5e : 0x2dd4bf });
+      // Staff with pulsing eldritch orb
+      body.moveTo(14 * s, 10 * s).lineTo(16 * s, -22 * s).stroke({ color: 0x78716c, width: 3.2 * s });
+      body.circle(16 * s, -24 * s, 5.2 * s).fill({ color: isLord ? 0xf43f5e : 0x4ade80 });
+      body.circle(16 * s, -24 * s, 2.4 * s).fill({ color: 0xffffff });
+
+      flash.poly([-14 * s, 11 * s, -11 * s, -12 * s, 0, -28 * s, 11 * s, -12 * s, 14 * s, 11 * s]).fill({ color: 0xffffff });
+      break;
+    }
+
+    case 'dragon_guard':
+    case 'lava_drake':
+    case 'elemental_wyrm': {
+      // Armored crimson draconian warrior with sweeping horns & molten weapon
+      const primary = type === 'elemental_wyrm' ? 0x0284c7 : 0x991b1b;
+      const trim = type === 'elemental_wyrm' ? 0x38bdf8 : 0xf59e0b;
+      body.roundRect(-13 * s, -9 * s, 26 * s, 20 * s, 6 * s).fill({ color: primary }).stroke({ color: trim, width: 2.2 });
+      // Head + curved dragon horns
+      body.circle(0, -19 * s, 12 * s).fill({ color: darkenHex(primary, 1.18) }).stroke({ color: trim, width: 2.0 });
+      body.poly([-8 * s, -26 * s, -19 * s, -37 * s, -12 * s, -22 * s]).fill({ color: trim });
+      body.poly([8 * s, -26 * s, 19 * s, -37 * s, 12 * s, -22 * s]).fill({ color: trim });
+      // Glowing molten eyes
+      body.ellipse(-4 * s, -19 * s, 2.8 * s, 1.8 * s).fill({ color: 0xfef08a });
+      body.ellipse(5 * s, -19 * s, 2.8 * s, 1.8 * s).fill({ color: 0xfef08a });
+      // Fiery halberd
+      body.moveTo(14 * s, 10 * s).lineTo(18 * s, -26 * s).stroke({ color: 0x451a03, width: 3 * s });
+      body.poly([18 * s, -31 * s, 27 * s, -20 * s, 18 * s, -14 * s]).fill({ color: trim });
+
+      flash.circle(0, -18 * s, 13 * s).fill({ color: 0xffffff });
+      flash.roundRect(-13 * s, -9 * s, 26 * s, 20 * s, 6 * s).fill({ color: 0xffffff });
+      break;
+    }
+
+    case 'boss_goblin_king': {
+      // Imposing Golden Goblin King Boss with royal crimson cape, giant jeweled crown & war mace!
+      // Royal crimson cape behind
+      body.poly([-20 * s, -16 * s, 20 * s, -16 * s, 27 * s, 15 * s, -27 * s, 15 * s])
+        .fill({ color: 0x991b1b })
+        .stroke({ color: 0xfbbf24, width: 2.6 });
+      // Big rotund armored body
+      body.roundRect(-16 * s, -12 * s, 32 * s, 25 * s, 9 * s)
+        .fill({ color: 0x78350f })
+        .stroke({ color: 0xfbbf24, width: 2.8 });
+      body.circle(0, -2 * s, 5.5 * s).fill({ color: 0xfbbf24 });
+      // Big goblin head + huge pointy ears
+      body.poly([-14 * s, -22 * s, -30 * s, -29 * s, -13 * s, -14 * s]).fill({ color: 0x4d7c0f }).stroke({ color: 0xfbbf24, width: 1.8 });
+      body.poly([14 * s, -22 * s, 30 * s, -29 * s, 13 * s, -14 * s]).fill({ color: 0x4d7c0f }).stroke({ color: 0xfbbf24, width: 1.8 });
+      body.circle(0, -22 * s, 14.5 * s).fill({ color: 0x65a30d }).stroke({ color: 0x1a2e05, width: 2.2 });
+      // Glowing greedy golden eyes + fanged grin
+      body.ellipse(-5 * s, -22 * s, 3.2 * s, 2.2 * s).fill({ color: 0xfef08a });
+      body.ellipse(6 * s, -22 * s, 3.2 * s, 2.2 * s).fill({ color: 0xfef08a });
+      // Giant golden emerald crown!
+      body.poly([-14 * s, -31 * s, -17 * s, -45 * s, -7 * s, -37 * s, 0, -49 * s, 7 * s, -37 * s, 17 * s, -45 * s, 14 * s, -31 * s])
+        .fill({ color: 0xfbbf24 })
+        .stroke({ color: 0x92400e, width: 2.2 });
+      body.circle(0, -37 * s, 3.6 * s).fill({ color: 0x10b981 });
+      // Giant golden spiked war mace
+      body.moveTo(16 * s, 2 * s).lineTo(28 * s, -22 * s).stroke({ color: 0x78350f, width: 4.5 * s });
+      body.circle(30 * s, -25 * s, 9.5 * s).fill({ color: 0xfbbf24 }).stroke({ color: 0x92400e, width: 2.2 });
+
+      flash.circle(0, -21 * s, 16 * s).fill({ color: 0xffffff });
+      flash.roundRect(-18 * s, -13 * s, 36 * s, 27 * s, 9 * s).fill({ color: 0xffffff });
+      break;
+    }
+
+    case 'boss_crimson_dragon': {
+      // EPIC HORNED CRIMSON ANCIENT DRAGON BOSS!
+      // Sweeping articulated dragon wings (animated in syncEnemies!)
+      if (wingLeft && wingRight) {
+        const drawBossWing = (g: Graphics, dir: -1 | 1) => {
+          g.poly([
+            0, -4 * s,
+            dir * 22 * s, -28 * s,
+            dir * 52 * s, -32 * s,
+            dir * 45 * s, -6 * s,
+            dir * 54 * s, 10 * s,
+            dir * 32 * s, 12 * s,
+            dir * 26 * s, 24 * s,
+            dir * 12 * s, 12 * s,
+            0, 10 * s,
+          ])
+            .fill({ color: 0x7f1d1d, alpha: 0.96 })
+            .stroke({ color: 0xf59e0b, width: 2.8 });
+          g.poly([
+            dir * 5 * s, -2 * s,
+            dir * 23 * s, -20 * s,
+            dir * 42 * s, -22 * s,
+            dir * 34 * s, 2 * s,
+            dir * 18 * s, 8 * s,
+          ]).fill({ color: 0xff4d1a, alpha: 0.52 });
+          g.moveTo(0, -4 * s)
+            .lineTo(dir * 22 * s, -28 * s)
+            .lineTo(dir * 52 * s, -32 * s)
+            .stroke({ color: 0xfde047, width: 3.2, cap: 'round' });
+        };
+        drawBossWing(wingLeft, -1);
+        drawBossWing(wingRight, 1);
+      }
+
+      // Armored dragon tail curling behind
+      body.moveTo(-8 * s, 10 * s)
+        .quadraticCurveTo(-28 * s, 18 * s, -34 * s, 4 * s)
+        .stroke({ color: 0x991b1b, width: 6.5 * s, cap: 'round' });
+      body.poly([-34 * s, 4 * s, -41 * s, -2 * s, -31 * s, -2 * s]).fill({ color: 0xf59e0b });
+
+      // Massive armored dragon torso + blazing magma core!
+      body.roundRect(-19 * s, -15 * s, 38 * s, 30 * s, 11 * s)
+        .fill({ color: 0x991b1b })
+        .stroke({ color: 0xf59e0b, width: 2.8 });
+      // Golden dragon belly plates
+      body.poly([-11 * s, -10 * s, 11 * s, -10 * s, 8 * s, 12 * s, -8 * s, 12 * s])
+        .fill({ color: 0xb45309 });
+      // Blazing crimson-gold lava chest core
+      body.poly([0, -9 * s, 7 * s, 0, 0, 9 * s, -7 * s, 0]).fill({ color: 0xff6b2c });
+      body.circle(0, 0, 3.8 * s).fill({ color: 0xfef08a });
+
+      // Ferocious horned crimson dragon head!
+      body.poly([
+        -15 * s, -24 * s,
+        -11 * s, -35 * s,
+        0, -38 * s,
+        11 * s, -35 * s,
+        15 * s, -24 * s,
+        11 * s, -12 * s,
+        0, -9 * s,
+        -11 * s, -12 * s,
+      ])
+        .fill({ color: 0xb91c1c })
+        .stroke({ color: 0xf59e0b, width: 2.4 });
+      // Twin massive sweeping obsidian-gold dragon horns!
+      body.poly([-10 * s, -33 * s, -29 * s, -52 * s, -21 * s, -33 * s, -14 * s, -26 * s])
+        .fill({ color: 0x451a03 })
+        .stroke({ color: 0xfde047, width: 2.4 });
+      body.poly([10 * s, -33 * s, 29 * s, -52 * s, 21 * s, -33 * s, 14 * s, -26 * s])
+        .fill({ color: 0x451a03 })
+        .stroke({ color: 0xfde047, width: 2.4 });
+      // Glowing magma dragon eyes + white fangs!
+      body.poly([-9 * s, -26 * s, -3 * s, -23 * s, -8 * s, -21 * s]).fill({ color: 0xfef08a });
+      body.poly([9 * s, -26 * s, 3 * s, -23 * s, 8 * s, -21 * s]).fill({ color: 0xfef08a });
+      body.poly([-6 * s, -14 * s, -4 * s, -9 * s, -2 * s, -14 * s]).fill({ color: 0xffffff });
+      body.poly([6 * s, -14 * s, 4 * s, -9 * s, 2 * s, -14 * s]).fill({ color: 0xffffff });
+
+      flash.circle(0, -24 * s, 17 * s).fill({ color: 0xffffff });
+      flash.roundRect(-20 * s, -16 * s, 40 * s, 32 * s, 11 * s).fill({ color: 0xffffff });
+      break;
+    }
+
+    case 'training_dummy': {
+      // Town DPS test straw dummy
+      body.moveTo(0, 12 * s).lineTo(0, -24 * s).stroke({ color: 0x78350f, width: 5 * s });
+      body.moveTo(-16 * s, -10 * s).lineTo(16 * s, -10 * s).stroke({ color: 0x78350f, width: 4 * s });
+      body.roundRect(-10 * s, -16 * s, 20 * s, 20 * s, 5 * s).fill({ color: 0xd97706 }).stroke({ color: 0x78350f, width: 2 });
+      body.circle(0, -24 * s, 9 * s).fill({ color: 0xfde68a }).stroke({ color: 0x78350f, width: 2 });
+      flash.roundRect(-11 * s, -32 * s, 22 * s, 38 * s, 6 * s).fill({ color: 0xffffff });
+      break;
+    }
+
+    default: {
+      // Sci-fi / Thunder / Boss constructs (thunder_golem, energy_construct, laser_sentry, boss_storm_titan, boss_astral_mech, boss_sword_guardian)
+      const isCyber =
+        type === 'energy_construct' ||
+        type === 'laser_sentry' ||
+        type === 'boss_astral_mech';
+      const isLotus = type === 'boss_sword_guardian';
+      const bodyCol = isCyber ? 0x1e293b : isLotus ? 0x115e59 : 0x312e81;
+      const glowCol = isCyber ? 0x00f5ff : isLotus ? 0x2dd4bf : 0x818cf8;
+
+      body.roundRect(-13 * s, -13 * s, 26 * s, 24 * s, 6 * s)
+        .fill({ color: bodyCol })
+        .stroke({ color: glowCol, width: 2.2 });
+      body.circle(0, -21 * s, 11 * s)
+        .fill({ color: lightenHex(bodyCol, 0.14) })
+        .stroke({ color: glowCol, width: 2.0 });
+      body.roundRect(-7 * s, -23 * s, 14 * s, 4.5 * s, 2 * s).fill({ color: glowCol });
+      body.circle(0, -2 * s, 4.5 * s).fill({ color: glowCol });
+      body.circle(0, -2 * s, 2.2 * s).fill({ color: 0xffffff });
+
+      flash.circle(0, -21 * s, 12 * s).fill({ color: 0xffffff });
+      flash.roundRect(-14 * s, -14 * s, 28 * s, 26 * s, 6 * s).fill({ color: 0xffffff });
+      break;
+    }
+  }
+}
+
+/* ============================================================================
+ * World-Space Mini Loot Icon Builder
+ * ============================================================================ */
+
+function drawLootIcon(g: Graphics, drop: LootDropEntity): void {
+  g.clear();
+  const cfg = RARITY_CONFIG[drop.rarity];
+  const col = drop.item?.visual.glowColor ?? cfg.colorInt;
+  const pri = drop.item?.visual.primaryColor ?? cfg.colorInt;
+
+  switch (drop.kind) {
+    case 'gold': {
+      // Gleaming coin stack
+      g.ellipse(0, 3, 7, 3.5).fill({ color: 0xd97706 }).stroke({ color: 0xfef08a, width: 1.2 });
+      g.ellipse(0, 0, 7, 3.5).fill({ color: 0xfbbf24 }).stroke({ color: 0xfef08a, width: 1.2 });
+      g.ellipse(0, -3, 6.5, 3.2).fill({ color: 0xfde047 });
+      return;
+    }
+    case 'health_orb': {
+      // Glossy ruby healing orb
+      g.circle(0, 0, 8.5).fill({ color: 0xe11d48 }).stroke({ color: 0xfda4af, width: 1.6 });
+      g.circle(-2.5, -2.5, 3).fill({ color: 0xffffff, alpha: 0.85 });
+      return;
+    }
+    case 'darkgold_shard': {
+      // Radiant darkgold shard crystal
+      g.poly([0, -12, 8, -2, 4, 10, -4, 10, -8, -2])
+        .fill({ color: 0xf59e0b })
+        .stroke({ color: 0x7c2d12, width: 2.0 });
+      g.poly([0, -8, 4, -1, 0, 6, -4, -1]).fill({ color: 0xfef08a });
+      return;
+    }
+    case 'chapter_sigil': {
+      g.circle(0, 0, 9.5).fill({ color: 0x1e1b4b }).stroke({ color: col, width: 2.2 });
+      g.poly([0, -6, 5, 0, 0, 6, -5, 0]).fill({ color: 0xfde047 });
+      return;
+    }
+    case 'dragon_chest': {
+      g.roundRect(-11, -8, 22, 16, 3).fill({ color: 0x92400e }).stroke({ color: 0xfbbf24, width: 2.2 });
+      g.roundRect(-11, -2, 22, 4, 1).fill({ color: 0xfbbf24 });
+      g.circle(0, 0, 3).fill({ color: 0xf43f5e });
+      return;
+    }
+    case 'item': {
+      const slot: EquipSlot = drop.item?.slot ?? 'weapon';
+      // Crisp dark outline plate behind item silhouette so it pops on any stone floor
+      g.circle(0, 0, 11).fill({ color: 0x090d16, alpha: 0.72 }).stroke({ color: cfg.colorInt, width: 1.8 });
+
+      switch (slot) {
+        case 'weapon': {
+          // Mini glowing diagonal blade / lightsaber
+          g.moveTo(-7, 7).lineTo(7, -7).stroke({ color: col, width: 4.5, cap: 'round' });
+          g.moveTo(-5, 5).lineTo(6, -6).stroke({ color: 0xffffff, width: 1.8, cap: 'round' });
+          g.moveTo(-7, 2).lineTo(-2, 7).stroke({ color: 0xfbbf24, width: 2.2 });
+          break;
+        }
+        case 'offhand': {
+          g.poly([0, -8, 7, -4, 6, 4, 0, 8, -6, 4, -7, -4])
+            .fill({ color: pri })
+            .stroke({ color: col, width: 1.6 });
+          break;
+        }
+        case 'helmet': {
+          g.arc(0, 1, 7, Math.PI, 0).fill({ color: pri }).stroke({ color: col, width: 1.6 });
+          g.poly([-6, -3, -10, -9, -3, -5]).fill({ color: 0xfde047 });
+          g.poly([6, -3, 10, -9, 3, -5]).fill({ color: 0xfde047 });
+          break;
+        }
+        case 'armor': {
+          g.poly([-8, -6, 8, -6, 6, 7, -6, 7]).fill({ color: pri }).stroke({ color: col, width: 1.6 });
+          g.circle(0, -1, 2.5).fill({ color: col });
+          break;
+        }
+        case 'boots': {
+          g.roundRect(-6, -6, 6, 11, 2).fill({ color: pri }).stroke({ color: col, width: 1.4 });
+          g.roundRect(-6, 1, 12, 5, 2).fill({ color: col });
+          break;
+        }
+        case 'wings': {
+          g.poly([0, 0, -9, -8, -8, 3, -2, 5]).fill({ color: col });
+          g.poly([0, 0, 9, -8, 8, 3, 2, 5]).fill({ color: col });
+          break;
+        }
+        case 'ring': {
+          g.circle(0, 1, 6).stroke({ color: 0xfbbf24, width: 2.4 });
+          g.circle(0, -5, 2.6).fill({ color: col });
+          break;
+        }
+        case 'necklace': {
+          g.arc(0, -3, 6.5, 0.2, Math.PI - 0.2).stroke({ color: 0xfde047, width: 1.6 });
+          g.poly([0, 1, 4, 5, 0, 9, -4, 5]).fill({ color: col });
+          break;
+        }
+      }
+      return;
+    }
+  }
+}
+
+/* ============================================================================
+ * Main 2.5D Stone Dungeon Map, Enemy & 7-Tier Loot Beam Renderer
+ * ============================================================================ */
+
+export class DungeonMapRenderer {
+  readonly floorLayer = new Container();
+  readonly entityLayer = new Container();
+  readonly lootLayer = new Container();
+
+  private readonly atlas: GlowTextureAtlas;
+
+  // Sub-layers inside floorLayer (strict Z ordering)
+  private readonly roomStaticGfx = new Graphics();
+  private readonly roomDecorGfx = new Graphics();
+  private readonly arenaRuneGlow: Sprite;
+  private readonly arenaRuneRing: Sprite;
+  private readonly treasureChestGfx = new Graphics();
+  private readonly treasureGlow: Sprite;
+  private readonly torchLayer = new Container();
+  private readonly doorLayer = new Container();
+  private readonly telegraphLayer = new Container();
+
+  private readonly torches: TorchNode[] = [];
+  private readonly doors: DoorNode[] = [];
+  private readonly enemiesById = new Map<string, EnemyVisualRig>();
+  private readonly activeEnemyIdsScratch = new Set<string>();
+  private readonly telegraphsById = new Map<string, TelegraphNode>();
+  private readonly activeTelegraphIdsScratch = new Set<string>();
+  private readonly lootById = new Map<string, LootVisualNode>();
+  private readonly activeLootIdsScratch = new Set<string>();
+
+  private currentRoom: DungeonRoom | null = null;
+  private lastChestOpened = false;
+  private activeLootBeamCount = 0;
+
+  constructor(atlas: GlowTextureAtlas) {
+    this.atlas = atlas;
+
+    this.floorLayer.label = 'dungeon-floor';
+    this.entityLayer.label = 'dungeon-entities';
+    this.lootLayer.label = 'dungeon-loot';
+    this.entityLayer.sortableChildren = true;
+    this.lootLayer.sortableChildren = true;
+
+    this.arenaRuneGlow = new Sprite(atlas.softGlow);
+    this.arenaRuneGlow.anchor.set(0.5);
+    this.arenaRuneGlow.blendMode = 'add';
+    this.arenaRuneGlow.visible = false;
+
+    this.arenaRuneRing = new Sprite(atlas.ringGlow);
+    this.arenaRuneRing.anchor.set(0.5);
+    this.arenaRuneRing.blendMode = 'add';
+    this.arenaRuneRing.visible = false;
+
+    this.treasureGlow = new Sprite(atlas.softGlow);
+    this.treasureGlow.anchor.set(0.5);
+    this.treasureGlow.blendMode = 'add';
+    this.treasureGlow.visible = false;
+
+    this.floorLayer.addChild(
+      this.roomStaticGfx,
+      this.roomDecorGfx,
+      this.arenaRuneGlow,
+      this.arenaRuneRing,
+      this.treasureGlow,
+      this.treasureChestGfx,
+      this.doorLayer,
+      this.torchLayer,
+      this.telegraphLayer,
+    );
+  }
+
+  /** Builds the complete 2.5D stone room floor, walls, torches, doors & center landmark */
+  loadRoom(room: DungeonRoom, chapterId: DungeonChapterId): void {
+    this.currentRoom = room;
+    this.lastChestOpened = Boolean(room.chestOpened);
+
+    const chapter = CHAPTER_CONFIG[chapterId];
+    const w = room.width;
+    const h = room.height;
+    const floorBase = chapter.floorColor;
+    const wallBase = chapter.wallColor;
+    const accent = chapter.ambientGlowColor;
+
+    // Reset dynamic children
+    this.clearTorchesAndDoors();
+    this.roomStaticGfx.clear();
+    this.roomDecorGfx.clear();
+    this.treasureChestGfx.clear();
+    this.arenaRuneGlow.visible = false;
+    this.arenaRuneRing.visible = false;
+    this.treasureGlow.visible = false;
+
+    const g = this.roomStaticGfx;
+
+    // 1. Dark outer void stone apron so heavy screen shake never shows harsh canvas edges
+    g.rect(-180, -180, w + 360, h + 360).fill({ color: darkenHex(floorBase, 0.35) });
+
+    // 2. Tiled 2.5D stone floor with deterministic slab variation, grout & subtle cracks
+    g.rect(0, 0, w, h).fill({ color: darkenHex(floorBase, 0.72) });
+    const cols = Math.ceil(w / TILE_SIZE);
+    const rows = Math.ceil(h / TILE_SIZE);
+
+    for (let ty = 0; ty < rows; ty++) {
+      for (let tx = 0; tx < cols; tx++) {
+        const px = tx * TILE_SIZE;
+        const py = ty * TILE_SIZE;
+        const tw = Math.min(TILE_SIZE - 2, w - px - 2);
+        const th = Math.min(TILE_SIZE - 2, h - py - 2);
+        if (tw <= 4 || th <= 4) continue;
+
+        const rnd = hash2D(tx + room.index * 31, ty + chapter.index * 17);
+        const shade = 0.88 + rnd * 0.24;
+        const tileCol = shade >= 1 ? lightenHex(floorBase, (shade - 1) * 0.45) : darkenHex(floorBase, shade);
+
+        g.roundRect(px + 1, py + 1, tw, th, 4).fill({ color: tileCol });
+        // Crisp top-left stone bevel highlight
+        g.moveTo(px + 4, py + 2.5)
+          .lineTo(px + tw - 2, py + 2.5)
+          .stroke({ color: lightenHex(floorBase, 0.14), width: 1.2, alpha: 0.45 });
+
+        // Occasional carved crack or chapter inlay
+        if (rnd > 0.83) {
+          g.moveTo(px + 14, py + 16)
+            .lineTo(px + 28, py + 28)
+            .lineTo(px + 38, py + 24)
+            .stroke({ color: darkenHex(floorBase, 0.42), width: 1.5, alpha: 0.7 });
+        } else if (rnd < 0.08 && (chapterId === 'ch4_astral_ruins' || chapterId === 'ch5_dragon_sanctum')) {
+          g.roundRect(px + 18, py + 18, 26, 26, 4).stroke({ color: accent, width: 1.2, alpha: 0.24 });
+        }
+      }
+    }
+
+    // 3. Soft wall-cast floor shadow around perimeter for true 2.5D depth
+    g.rect(WALL_SIDE_THICK, WALL_TOP_THICK, w - WALL_SIDE_THICK * 2, 22).fill({ color: 0x05070e, alpha: 0.36 });
+    g.rect(WALL_SIDE_THICK, WALL_TOP_THICK, 14, h - WALL_TOP_THICK - WALL_BOTTOM_THICK).fill({ color: 0x05070e, alpha: 0.22 });
+    g.rect(w - WALL_SIDE_THICK - 14, WALL_TOP_THICK, 14, h - WALL_TOP_THICK - WALL_BOTTOM_THICK).fill({ color: 0x05070e, alpha: 0.22 });
+
+    // 4. 2.5D Thick Dungeon Walls (front masonry face + dark top parapet)
+    const wallTopCap = darkenHex(wallBase, 0.56);
+    const wallLip = lightenHex(wallBase, 0.18);
+
+    // North wall (tallest 2.5D front face!)
+    g.rect(0, 0, w, 18).fill({ color: wallTopCap });
+    g.rect(0, 18, w, WALL_TOP_THICK - 18).fill({ color: wallBase });
+    g.moveTo(0, 18).lineTo(w, 18).stroke({ color: wallLip, width: 2.2 });
+    g.moveTo(0, WALL_TOP_THICK).lineTo(w, WALL_TOP_THICK).stroke({ color: 0x070a12, width: 3 });
+
+    // North wall masonry brick lines
+    for (let bx = 0; bx < w; bx += 58) {
+      g.moveTo(bx, 18).lineTo(bx, WALL_TOP_THICK).stroke({ color: darkenHex(wallBase, 0.55), width: 1.6 });
+    }
+    g.moveTo(0, 35).lineTo(w, 35).stroke({ color: darkenHex(wallBase, 0.55), width: 1.4 });
+
+    // South wall
+    g.rect(0, h - WALL_BOTTOM_THICK, w, WALL_BOTTOM_THICK).fill({ color: wallTopCap });
+    g.rect(0, h - WALL_BOTTOM_THICK, w, 10).fill({ color: wallBase });
+    g.moveTo(0, h - WALL_BOTTOM_THICK).lineTo(w, h - WALL_BOTTOM_THICK).stroke({ color: wallLip, width: 2 });
+
+    // West & East walls
+    g.rect(0, 0, WALL_SIDE_THICK, h).fill({ color: wallTopCap });
+    g.rect(WALL_SIDE_THICK - 10, WALL_TOP_THICK, 10, h - WALL_TOP_THICK - WALL_BOTTOM_THICK).fill({ color: wallBase });
+    g.moveTo(WALL_SIDE_THICK, WALL_TOP_THICK)
+      .lineTo(WALL_SIDE_THICK, h - WALL_BOTTOM_THICK)
+      .stroke({ color: wallLip, width: 1.8 });
+
+    g.rect(w - WALL_SIDE_THICK, 0, WALL_SIDE_THICK, h).fill({ color: wallTopCap });
+    g.rect(w - WALL_SIDE_THICK, WALL_TOP_THICK, 10, h - WALL_TOP_THICK - WALL_BOTTOM_THICK).fill({ color: wallBase });
+    g.moveTo(w - WALL_SIDE_THICK, WALL_TOP_THICK)
+      .lineTo(w - WALL_SIDE_THICK, h - WALL_BOTTOM_THICK)
+      .stroke({ color: wallLip, width: 1.8 });
+
+    // 5. Special Room Center Landmark (Boss Arena Rune, Treasure Dais, Elite Sigil, Start Circle)
+    const cx = w * 0.5;
+    const cy = h * 0.52;
+    const d = this.roomDecorGfx;
+
+    if (room.type === 'boss') {
+      const runeCol = chapterId === 'ch5_dragon_sanctum' ? 0xff4d1a : accent;
+      d.circle(cx, cy, 165).stroke({ color: runeCol, width: 3.5, alpha: 0.42 });
+      d.circle(cx, cy, 132).stroke({ color: 0xfbbf24, width: 2.0, alpha: 0.36 });
+      d.circle(cx, cy, 76).stroke({ color: runeCol, width: 2.5, alpha: 0.46 });
+      // Octagram boss arena geometry
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TWO_PI;
+        d.moveTo(cx + Math.cos(a) * 76, cy + Math.sin(a) * 76)
+          .lineTo(cx + Math.cos(a) * 165, cy + Math.sin(a) * 165)
+          .stroke({ color: runeCol, width: 2, alpha: 0.35 });
+      }
+      this.arenaRuneRing.visible = true;
+      this.arenaRuneRing.position.set(cx, cy);
+      this.arenaRuneRing.tint = runeCol;
+      this.arenaRuneRing.scale.set(2.9);
+
+      this.arenaRuneGlow.visible = true;
+      this.arenaRuneGlow.position.set(cx, cy);
+      this.arenaRuneGlow.tint = runeCol;
+      this.arenaRuneGlow.scale.set(2.6);
+    } else if (room.type === 'treasure') {
+      // Royal crimson-gold carpet & glittering treasure dais
+      d.roundRect(cx - 125, cy - 82, 250, 164, 14)
+        .fill({ color: 0x450a0a, alpha: 0.65 })
+        .stroke({ color: 0xfbbf24, width: 3, alpha: 0.72 });
+      d.circle(cx, cy, 62).fill({ color: 0x78350f, alpha: 0.45 }).stroke({ color: 0xfde047, width: 2.5, alpha: 0.78 });
+      this.treasureGlow.visible = true;
+      this.treasureGlow.position.set(cx, cy);
+      this.treasureGlow.tint = 0xfbbf24;
+      this.treasureGlow.scale.set(1.55);
+      this.redrawTreasureChest(cx, cy, Boolean(room.chestOpened));
+    } else if (room.type === 'elite') {
+      d.circle(cx, cy, 118).stroke({ color: 0xc084fc, width: 2.5, alpha: 0.32 });
+      d.circle(cx, cy, 88).stroke({ color: 0xfbbf24, width: 1.6, alpha: 0.26 });
+      this.arenaRuneRing.visible = true;
+      this.arenaRuneRing.position.set(cx, cy);
+      this.arenaRuneRing.tint = 0xc084fc;
+      this.arenaRuneRing.scale.set(2.1);
+    } else if (room.type === 'start' || room.type === 'town') {
+      d.circle(cx, cy, 74).stroke({ color: 0x38bdf8, width: 2.2, alpha: 0.3 });
+      this.arenaRuneGlow.visible = true;
+      this.arenaRuneGlow.position.set(cx, cy);
+      this.arenaRuneGlow.tint = 0x38bdf8;
+      this.arenaRuneGlow.scale.set(1.3);
+    }
+
+    // 6. Wall Torches with animated flickering additive halos
+    const torchPositions: Array<[number, number]> = [
+      [w * 0.22, WALL_TOP_THICK - 10],
+      [w * 0.38, WALL_TOP_THICK - 10],
+      [w * 0.62, WALL_TOP_THICK - 10],
+      [w * 0.78, WALL_TOP_THICK - 10],
+      [WALL_SIDE_THICK - 4, h * 0.26],
+      [WALL_SIDE_THICK - 4, h * 0.74],
+      [w - WALL_SIDE_THICK + 4, h * 0.26],
+      [w - WALL_SIDE_THICK + 4, h * 0.74],
+    ];
+    const torchColor = chapterId === 'ch2_undead_crypt' ? 0x38bdf8 : chapterId === 'ch4_astral_ruins' ? 0x00f5ff : 0xff922b;
+
+    for (let i = 0; i < torchPositions.length; i++) {
+      const [tx, ty] = torchPositions[i];
+      // Iron wall sconce
+      d.roundRect(tx - 4, ty - 4, 8, 12, 2).fill({ color: 0x1e293b }).stroke({ color: 0x64748b, width: 1.2 });
+
+      const halo = new Sprite(this.atlas.softGlow);
+      halo.anchor.set(0.5);
+      halo.blendMode = 'add';
+      halo.tint = torchColor;
+      halo.position.set(tx, ty - 4);
+      halo.scale.set(1.75);
+      halo.alpha = 0.42;
+
+      const flame = new Sprite(this.atlas.star);
+      flame.anchor.set(0.5);
+      flame.blendMode = 'add';
+      flame.tint = torchColor === 0xff922b ? 0xfef08a : 0xe0f2fe;
+      flame.position.set(tx, ty - 6);
+      flame.scale.set(0.32);
+
+      this.torchLayer.addChild(halo, flame);
+      this.torches.push({
+        halo,
+        flame,
+        phase: i * 1.37,
+        baseScale: 1.75,
+      });
+    }
+
+    // 7. Glowing Room Doors (sealed crimson barrier vs open cyan-gold portal!)
+    const directions: RoomDirection[] = ['north', 'south', 'west', 'east'];
+    for (const dir of directions) {
+      if (!room.doors[dir]) continue;
+      this.createDoorNode(dir, w, h);
+    }
+
+    this.update(0, 0, room.cleared);
+  }
+
+  private redrawTreasureChest(cx: number, cy: number, opened: boolean): void {
+    const g = this.treasureChestGfx;
+    g.clear();
+    if (!opened) {
+      // Closed glittering golden dragon chest
+      g.roundRect(cx - 24, cy - 16, 48, 30, 5)
+        .fill({ color: 0x78350f })
+        .stroke({ color: 0xfbbf24, width: 3 });
+      g.roundRect(cx - 24, cy - 4, 48, 6, 2).fill({ color: 0xfbbf24 });
+      g.circle(cx, cy - 1, 5).fill({ color: 0xf43f5e }).stroke({ color: 0xfef08a, width: 1.8 });
+    } else {
+      // Opened chest with warm glow inside
+      g.roundRect(cx - 24, cy - 12, 48, 24, 5)
+        .fill({ color: 0x451a03 })
+        .stroke({ color: 0xfbbf24, width: 2.2 });
+      g.roundRect(cx - 22, cy - 22, 44, 11, 4)
+        .fill({ color: 0x78350f })
+        .stroke({ color: 0xfbbf24, width: 2 });
+    }
+  }
+
+  private createDoorNode(dir: RoomDirection, w: number, h: number): void {
+    const container = new Container();
+    const isHorizontal = dir === 'north' || dir === 'south';
+    const x = dir === 'west' ? WALL_SIDE_THICK * 0.5 + 2 : dir === 'east' ? w - WALL_SIDE_THICK * 0.5 - 2 : w * 0.5;
+    const y = dir === 'north' ? WALL_TOP_THICK - 10 : dir === 'south' ? h - WALL_BOTTOM_THICK * 0.5 - 2 : h * 0.5;
+    container.position.set(x, y);
+
+    // Stone doorway archway frame
+    const frame = new Graphics();
+    if (isHorizontal) {
+      frame.roundRect(-54, -18, 108, 36, 8).fill({ color: 0x0b0f1a }).stroke({ color: 0x64748b, width: 3.5 });
+      frame.roundRect(-62, -20, 14, 40, 3).fill({ color: 0x475569 }).stroke({ color: 0x94a3b8, width: 1.5 });
+      frame.roundRect(48, -20, 14, 40, 3).fill({ color: 0x475569 }).stroke({ color: 0x94a3b8, width: 1.5 });
+    } else {
+      frame.roundRect(-18, -54, 36, 108, 8).fill({ color: 0x0b0f1a }).stroke({ color: 0x64748b, width: 3.5 });
+      frame.roundRect(-20, -62, 40, 14, 3).fill({ color: 0x475569 }).stroke({ color: 0x94a3b8, width: 1.5 });
+      frame.roundRect(-20, 48, 40, 14, 3).fill({ color: 0x475569 }).stroke({ color: 0x94a3b8, width: 1.5 });
+    }
+
+    // Sealed red laser bars
+    const sealedGfx = new Graphics();
+    sealedGfx.blendMode = 'add';
+    if (isHorizontal) {
+      sealedGfx.roundRect(-48, -12, 96, 24, 5).fill({ color: 0xf43f5e, alpha: 0.25 });
+      for (let bx = -36; bx <= 36; bx += 18) {
+        sealedGfx.moveTo(bx, -14).lineTo(bx, 14).stroke({ color: 0xf43f5e, width: 3.2, alpha: 0.9 });
+      }
+    } else {
+      sealedGfx.roundRect(-12, -48, 24, 96, 5).fill({ color: 0xf43f5e, alpha: 0.25 });
+      for (let by = -36; by <= 36; by += 18) {
+        sealedGfx.moveTo(-14, by).lineTo(14, by).stroke({ color: 0xf43f5e, width: 3.2, alpha: 0.9 });
+      }
+    }
+
+    // Open cyan/gold portal glow + ring + directional chevron
+    const openPortalGlow = new Sprite(this.atlas.softGlow);
+    openPortalGlow.anchor.set(0.5);
+    openPortalGlow.blendMode = 'add';
+    openPortalGlow.tint = 0x38bdf8;
+    openPortalGlow.scale.set(isHorizontal ? 1.45 : 0.72, isHorizontal ? 0.72 : 1.45);
+
+    const openPortalRing = new Sprite(this.atlas.ringGlow);
+    openPortalRing.anchor.set(0.5);
+    openPortalRing.blendMode = 'add';
+    openPortalRing.tint = 0xfbbf24;
+    openPortalRing.scale.set(isHorizontal ? 0.95 : 0.45, isHorizontal ? 0.45 : 0.95);
+
+    const openChevronGfx = new Graphics();
+    openChevronGfx.blendMode = 'add';
+    if (dir === 'north') {
+      openChevronGfx.moveTo(-14, 24).lineTo(0, 12).lineTo(14, 24).stroke({ color: 0xfef08a, width: 3.5, cap: 'round', join: 'round' });
+    } else if (dir === 'south') {
+      openChevronGfx.moveTo(-14, -24).lineTo(0, -12).lineTo(14, -24).stroke({ color: 0xfef08a, width: 3.5, cap: 'round', join: 'round' });
+    } else if (dir === 'west') {
+      openChevronGfx.moveTo(24, -14).lineTo(12, 0).lineTo(24, 14).stroke({ color: 0xfef08a, width: 3.5, cap: 'round', join: 'round' });
+    } else {
+      openChevronGfx.moveTo(-24, -14).lineTo(-12, 0).lineTo(-24, 14).stroke({ color: 0xfef08a, width: 3.5, cap: 'round', join: 'round' });
+    }
+
+    container.addChild(frame, sealedGfx, openPortalGlow, openPortalRing, openChevronGfx);
+    this.doorLayer.addChild(container);
+    this.doors.push({
+      direction: dir,
+      container,
+      sealedGfx,
+      openPortalGlow,
+      openPortalRing,
+      openChevronGfx,
+    });
+  }
+
+  /** Synchronizes all Q-art enemy rigs, HP bars, hit flashes, elite outlines & boss red-circle telegraphs */
+  syncEnemies(enemies: readonly EnemyEntity[], _dt: number, elapsedSec: number): void {
+    this.activeEnemyIdsScratch.clear();
+    this.activeTelegraphIdsScratch.clear();
+
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (!e.alive) continue;
+      this.activeEnemyIdsScratch.add(e.id);
+
+      let rig = this.enemiesById.get(e.id);
+      if (!rig || rig.type !== e.type || rig.tier !== e.tier) {
+        if (rig) {
+          this.entityLayer.removeChild(rig.container);
+          rig.container.destroy({ children: true });
+        }
+        rig = this.createEnemyRig(e);
+        this.enemiesById.set(e.id, rig);
+        this.entityLayer.addChild(rig.container);
+      }
+
+      // Position & 2.5D Y-sort
+      rig.container.position.set(e.x, e.y);
+      rig.container.zIndex = e.y;
+
+      const speed = Math.hypot(e.vx, e.vy);
+      const isMoving = speed > 10;
+      const phaseOffset = (e.id.charCodeAt(e.id.length - 1) || 0) * 0.7;
+
+      // Facing + walk hop / slime squash-and-stretch
+      rig.bodyRoot.scale.x = e.facing;
+      if (e.type === 'slime') {
+        const hop = Math.abs(Math.sin(elapsedSec * 7.5 + phaseOffset));
+        rig.bodyRoot.y = -hop * (isMoving ? 9 : 4);
+        rig.bodyRoot.scale.y = 0.88 + hop * 0.24;
+        rig.bodyRoot.scale.x = e.facing * (1.12 - hop * 0.16);
+      } else {
+        const bob = isMoving ? Math.abs(Math.sin(elapsedSec * 10 + phaseOffset)) * 4.5 : Math.sin(elapsedSec * 3.5 + phaseOffset) * 1.4;
+        rig.bodyRoot.y = -bob;
+        rig.bodyRoot.scale.y = 1;
+      }
+
+      // Flapping boss crimson dragon wings!
+      if (rig.wingLeft && rig.wingRight) {
+        const flap = Math.sin(elapsedSec * 6.5 + phaseOffset) * 0.24;
+        rig.wingLeft.rotation = -0.1 + flap;
+        rig.wingRight.rotation = 0.1 - flap;
+      }
+
+      // White hit-flash (zero BlurFilter/ColorMatrixFilter!)
+      if (e.hitFlashTimer > 0) {
+        rig.flashGfx.visible = true;
+        rig.flashGfx.alpha = clamp(e.hitFlashTimer * 8.5, 0.35, 0.92);
+      } else {
+        rig.flashGfx.visible = false;
+      }
+
+      // Status effect glow (freeze / burn / stun)
+      if (e.freezeTimer > 0) {
+        rig.statusGlow.visible = true;
+        rig.statusGlow.tint = 0x38bdf8;
+        rig.statusGlow.alpha = 0.65;
+      } else if (e.burnTimer > 0) {
+        rig.statusGlow.visible = true;
+        rig.statusGlow.tint = 0xff5a1f;
+        rig.statusGlow.alpha = 0.55 + Math.sin(elapsedSec * 16) * 0.15;
+      } else if (e.stunTimer > 0) {
+        rig.statusGlow.visible = true;
+        rig.statusGlow.tint = 0xfacc15;
+        rig.statusGlow.alpha = 0.6;
+      } else {
+        rig.statusGlow.visible = false;
+      }
+
+      // Elite / Boss pulsing aura
+      if (rig.eliteGlow.visible) {
+        const pulse = 1 + Math.sin(elapsedSec * 5 + phaseOffset) * 0.1;
+        rig.eliteGlow.scale.set((rig.baseRadius / 28) * pulse);
+        rig.eliteRing.scale.set((rig.baseRadius / 26) * pulse, (rig.baseRadius / 50) * pulse);
+        rig.eliteRing.alpha = 0.62 + Math.sin(elapsedSec * 6 + phaseOffset) * 0.18;
+      }
+
+      // Crisp HP Bar update (only redraw fill when ratio changes!)
+      const hpRatio = clamp(e.hp / Math.max(1, e.maxHp), 0, 1);
+      const showHp = e.tier !== 'normal' || hpRatio < 0.999;
+      rig.hpBarContainer.visible = showHp;
+      if (showHp && Math.abs(hpRatio - rig.lastHpRatio) > 0.004) {
+        rig.lastHpRatio = hpRatio;
+        rig.hpBarFill.clear();
+        const fillW = Math.max(2, rig.hpBarWidth * hpRatio);
+        const fillColor =
+          e.tier === 'boss' ? 0xf43f5e : e.tier === 'elite' ? 0xc084fc : e.tier === 'dummy' ? 0xfbbf24 : 0xef4444;
+        rig.hpBarFill.roundRect(-rig.hpBarWidth * 0.5, -3, fillW, 6, 2).fill({ color: fillColor });
+      }
+
+      // Boss / Elite Red-Circle Attack Telegraph on floor!
+      if (e.telegraphTimer > 0) {
+        this.activeTelegraphIdsScratch.add(e.id);
+        let tele = this.telegraphsById.get(e.id);
+        if (!tele) {
+          const gfx = new Graphics();
+          const ring = new Sprite(this.atlas.ringGlow);
+          ring.anchor.set(0.5);
+          ring.blendMode = 'add';
+          ring.tint = 0xf43f5e;
+          this.telegraphLayer.addChild(gfx, ring);
+          tele = { gfx, ring };
+          this.telegraphsById.set(e.id, tele);
+        }
+
+        const tx = e.telegraphX ?? e.x;
+        const ty = e.telegraphY ?? e.y;
+        const tr = Math.max(46, e.telegraphRadius ?? e.attackRange);
+        const maxT = Math.max(0.25, e.telegraphMaxTimer ?? 1.15);
+        const progress = clamp(1 - e.telegraphTimer / maxT, 0, 1);
+
+        tele.gfx.clear();
+        // Danger zone outer fill + crisp border
+        tele.gfx.circle(tx, ty, tr).fill({ color: 0xf43f5e, alpha: 0.16 }).stroke({ color: 0xf43f5e, width: 3, alpha: 0.92 });
+        // Expanding inner danger countdown circle!
+        tele.gfx.circle(tx, ty, Math.max(4, tr * progress)).fill({ color: 0xff2a55, alpha: 0.34 });
+
+        tele.ring.position.set(tx, ty);
+        tele.ring.scale.set((tr * 2.08) / 110);
+        tele.ring.alpha = 0.55 + 0.35 * Math.sin(elapsedSec * 22);
+      }
+    }
+
+    // Remove dead enemy rigs cleanly
+    for (const [id, rig] of this.enemiesById) {
+      if (!this.activeEnemyIdsScratch.has(id)) {
+        this.entityLayer.removeChild(rig.container);
+        rig.container.destroy({ children: true });
+        this.enemiesById.delete(id);
+      }
+    }
+
+    // Remove expired attack telegraphs cleanly
+    for (const [id, tele] of this.telegraphsById) {
+      if (!this.activeTelegraphIdsScratch.has(id)) {
+        this.telegraphLayer.removeChild(tele.gfx);
+        this.telegraphLayer.removeChild(tele.ring);
+        tele.gfx.destroy();
+        tele.ring.destroy();
+        this.telegraphsById.delete(id);
+      }
+    }
+  }
+
+  private createEnemyRig(e: EnemyEntity): EnemyVisualRig {
+    const container = new Container();
+    const isBoss = e.tier === 'boss';
+    const isElite = e.tier === 'elite';
+
+    const shadow = new Graphics();
+    shadow.ellipse(0, 6, e.radius * 0.95, e.radius * 0.42).fill({ color: 0x05070e, alpha: 0.54 });
+
+    const eliteGlow = new Sprite(this.atlas.softGlow);
+    eliteGlow.anchor.set(0.5);
+    eliteGlow.blendMode = 'add';
+    eliteGlow.position.set(0, -e.radius * 0.65);
+    eliteGlow.visible = isElite || isBoss;
+    eliteGlow.tint = isBoss ? 0xff4d1a : 0xc084fc;
+    eliteGlow.alpha = isBoss ? 0.5 : 0.45;
+
+    const eliteRing = new Sprite(this.atlas.ringGlow);
+    eliteRing.anchor.set(0.5);
+    eliteRing.blendMode = 'add';
+    eliteRing.position.set(0, 4);
+    eliteRing.visible = isElite || isBoss;
+    eliteRing.tint = isBoss ? 0xf59e0b : 0xc084fc;
+
+    const bodyRoot = new Container();
+    let wingLeft: Graphics | null = null;
+    let wingRight: Graphics | null = null;
+    if (e.type === 'boss_crimson_dragon') {
+      wingLeft = new Graphics();
+      wingRight = new Graphics();
+      wingLeft.position.set(-10, -14);
+      wingRight.position.set(10, -14);
+      bodyRoot.addChild(wingLeft, wingRight);
+    }
+
+    const bodyGfx = new Graphics();
+    const flashGfx = new Graphics();
+    flashGfx.blendMode = 'add';
+    flashGfx.visible = false;
+
+    const statusGlow = new Sprite(this.atlas.softGlow);
+    statusGlow.anchor.set(0.5);
+    statusGlow.blendMode = 'add';
+    statusGlow.position.set(0, -e.radius * 0.5);
+    statusGlow.scale.set(e.radius / 32);
+    statusGlow.visible = false;
+
+    drawEnemyBody(bodyGfx, flashGfx, wingLeft, wingRight, e.type, e.radius, isElite);
+    bodyRoot.addChild(bodyGfx, flashGfx, statusGlow);
+
+    // Crisp floating HP bar
+    const hpBarWidth = isBoss ? 92 : isElite ? 56 : 38;
+    const hpBarContainer = new Container();
+    hpBarContainer.position.set(0, -e.radius * 1.95 - (isBoss ? 22 : 12));
+
+    const hpBarBg = new Graphics();
+    hpBarBg.roundRect(-hpBarWidth * 0.5 - 1.5, -4.5, hpBarWidth + 3, 9, 3)
+      .fill({ color: 0x090d16, alpha: 0.86 })
+      .stroke({ color: isBoss ? 0xf59e0b : isElite ? 0xc084fc : 0x334155, width: 1.4 });
+    const hpBarFill = new Graphics();
+
+    hpBarContainer.addChild(hpBarBg, hpBarFill);
+
+    container.addChild(eliteRing, shadow, eliteGlow, bodyRoot, hpBarContainer);
+
+    return {
+      id: e.id,
+      type: e.type,
+      tier: e.tier,
+      container,
+      shadow,
+      eliteGlow,
+      eliteRing,
+      bodyRoot,
+      wingLeft,
+      wingRight,
+      bodyGfx,
+      flashGfx,
+      statusGlow,
+      hpBarContainer,
+      hpBarBg,
+      hpBarFill,
+      hpBarWidth,
+      lastHpRatio: -1,
+      baseRadius: e.radius,
+    };
+  }
+
+  /** Synchronizes world-space loot drops, parabolic arc bounce & 7-tier vertical light pillars! */
+  syncLootDrops(drops: readonly LootDropEntity[], elapsedSec: number): void {
+    this.activeLootIdsScratch.clear();
+    let beamCount = 0;
+
+    for (let i = 0; i < drops.length; i++) {
+      const drop = drops[i];
+      if (drop.collected) continue;
+      this.activeLootIdsScratch.add(drop.id);
+
+      let node = this.lootById.get(drop.id);
+      if (!node) {
+        node = this.createLootNode(drop);
+        this.lootById.set(drop.id, node);
+        this.lootLayer.addChild(node.container);
+      }
+
+      node.container.position.set(drop.x, drop.y);
+      node.container.zIndex = drop.y;
+
+      // Parabolic drop arc + gentle landed hover bob
+      const z = Math.max(0, drop.z);
+      const hover = drop.landed ? Math.sin(elapsedSec * 4.5 + drop.x * 0.05) * 3.2 : 0;
+      node.iconContainer.y = -z - 8 - hover;
+
+      // Ground shadow shrinks as drop arcs higher
+      const shadowScale = clamp(1 - z / 150, 0.35, 1);
+      node.shadow.scale.set(shadowScale);
+      node.shadow.alpha = 0.55 * shadowScale;
+
+      // Animate 7-tier vertical light pillar!
+      if (node.hasBeam) {
+        beamCount++;
+        const growProgress = drop.landed ? 1 : clamp(drop.age * 3.2, 0.25, 0.85);
+        const pulse = 0.9 + 0.1 * Math.sin(elapsedSec * 5.2 + drop.x * 0.07);
+        const height = node.beamTargetHeight * growProgress * (0.96 + 0.04 * pulse);
+        const width = node.beamTargetWidth * (0.94 + 0.08 * pulse);
+
+        node.beamMain.width = width;
+        node.beamMain.height = height;
+        node.beamMain.alpha = node.beamBaseAlpha * (0.85 + 0.15 * pulse);
+
+        if (node.beamCore.visible) {
+          node.beamCore.width = width * 0.38;
+          node.beamCore.height = height * 0.94;
+          node.beamCore.alpha = Math.min(1, node.beamBaseAlpha * 0.95);
+        }
+
+        if (node.beamOuter.visible) {
+          // Dual-color T6/T7 dramatic outer crimson/darkgold flare column!
+          node.beamOuter.width = width * 1.65;
+          node.beamOuter.height = height * 1.06;
+          node.beamOuter.alpha = (node.isDualColor ? 0.72 : 0.45) * pulse;
+        }
+
+        if (node.groundRing.visible) {
+          node.groundRing.scale.set(0.55 * pulse, 0.25 * pulse);
+          node.groundRing.alpha = 0.65 * pulse;
+        }
+
+        if (node.starFlare.visible) {
+          node.starFlare.y = node.iconContainer.y;
+          node.starFlare.rotation = elapsedSec * 2.2;
+          node.starFlare.scale.set(0.36 + 0.12 * pulse);
+          node.starFlare.alpha = 0.85;
+        }
+      }
+
+      if (node.groundHalo.visible) {
+        node.groundHalo.alpha = 0.42 + 0.16 * Math.sin(elapsedSec * 4 + drop.y * 0.05);
+      }
+    }
+
+    this.activeLootBeamCount = beamCount;
+
+    // Remove collected/despawned loot visuals cleanly
+    for (const [id, node] of this.lootById) {
+      if (!this.activeLootIdsScratch.has(id)) {
+        this.lootLayer.removeChild(node.container);
+        node.container.destroy({ children: true });
+        this.lootById.delete(id);
+      }
+    }
+  }
+
+  private createLootNode(drop: LootDropEntity): LootVisualNode {
+    const container = new Container();
+    const cfg = RARITY_CONFIG[drop.rarity];
+    const rank = RARITY_RANK[drop.rarity];
+
+    // Special shard/chest drops always deserve a dramatic beam too!
+    const targetHeight =
+      drop.beamHeight > 0
+        ? drop.beamHeight
+        : drop.kind === 'darkgold_shard' || drop.kind === 'dragon_chest'
+          ? RARITY_CONFIG.darkgold.beamHeight * 0.85
+          : drop.kind === 'item'
+            ? cfg.beamHeight
+            : 0;
+    const targetWidth =
+      drop.kind === 'darkgold_shard' || drop.kind === 'dragon_chest'
+        ? 40
+        : Math.max(16, cfg.beamWidth);
+    const hasBeam = targetHeight > 0;
+    const isDualColor = drop.rarity === 'darkgold' || drop.rarity === 'red' || drop.kind === 'darkgold_shard';
+
+    const shadow = new Graphics();
+    shadow.ellipse(0, 2, 11, 5).fill({ color: 0x05070e, alpha: 0.55 });
+
+    const groundHalo = new Sprite(this.atlas.softGlow);
+    groundHalo.anchor.set(0.5);
+    groundHalo.blendMode = 'add';
+    groundHalo.tint = drop.kind === 'health_orb' ? 0xf43f5e : drop.kind === 'gold' ? 0xfbbf24 : cfg.colorInt;
+    groundHalo.scale.set(hasBeam ? 0.52 : 0.26, hasBeam ? 0.24 : 0.14);
+    groundHalo.visible = hasBeam || drop.kind === 'health_orb' || drop.kind === 'gold';
+
+    const groundRing = new Sprite(this.atlas.ringGlow);
+    groundRing.anchor.set(0.5);
+    groundRing.blendMode = 'add';
+    groundRing.tint = cfg.colorInt;
+    groundRing.visible = hasBeam && rank >= RARITY_RANK.orange;
+
+    // 3-layer vertical additive light pillar (`beamGrad` bottom-anchored)
+    const beamOuter = new Sprite(this.atlas.beamGrad);
+    beamOuter.anchor.set(0.5, 1.0);
+    beamOuter.blendMode = 'add';
+    beamOuter.tint =
+      drop.rarity === 'darkgold' || drop.kind === 'darkgold_shard'
+        ? 0xff4500
+        : drop.rarity === 'red'
+          ? 0xbe123c
+          : cfg.colorInt;
+    beamOuter.visible = hasBeam && rank >= RARITY_RANK.orange;
+
+    const beamMain = new Sprite(this.atlas.beamGrad);
+    beamMain.anchor.set(0.5, 1.0);
+    beamMain.blendMode = 'add';
+    beamMain.tint = cfg.colorInt;
+    beamMain.visible = hasBeam;
+
+    const beamCore = new Sprite(this.atlas.beamGrad);
+    beamCore.anchor.set(0.5, 1.0);
+    beamCore.blendMode = 'add';
+    beamCore.tint = drop.rarity === 'darkgold' ? 0xfef3c7 : 0xffffff;
+    beamCore.visible = hasBeam && rank >= RARITY_RANK.purple;
+
+    const starFlare = new Sprite(this.atlas.star);
+    starFlare.anchor.set(0.5);
+    starFlare.blendMode = 'add';
+    starFlare.tint = drop.rarity === 'darkgold' ? 0xfde047 : 0xffffff;
+    starFlare.visible = hasBeam && rank >= RARITY_RANK.red;
+
+    const iconContainer = new Container();
+    const iconGfx = new Graphics();
+    drawLootIcon(iconGfx, drop);
+    iconContainer.addChild(iconGfx);
+
+    container.addChild(
+      groundHalo,
+      groundRing,
+      shadow,
+      beamOuter,
+      beamMain,
+      beamCore,
+      iconContainer,
+      starFlare,
+    );
+
+    return {
+      id: drop.id,
+      container,
+      shadow,
+      groundHalo,
+      groundRing,
+      beamOuter,
+      beamMain,
+      beamCore,
+      starFlare,
+      iconContainer,
+      iconGfx,
+      rarity: drop.rarity,
+      kind: drop.kind,
+      hasBeam,
+      beamTargetHeight: targetHeight,
+      beamTargetWidth: targetWidth,
+      beamBaseAlpha: cfg.beamAlpha > 0 ? cfg.beamAlpha : 0.85,
+      isDualColor,
+    };
+  }
+
+  /** Animates flickering wall torches, pulsing arena runes, treasure chest state & door portals */
+  update(_dt: number, elapsedSec: number, roomCleared: boolean): void {
+    // Flickering wall torches
+    for (let i = 0; i < this.torches.length; i++) {
+      const t = this.torches[i];
+      const flicker = 0.88 + 0.12 * Math.sin(elapsedSec * 11 + t.phase) + 0.06 * Math.sin(elapsedSec * 23 + t.phase * 2);
+      t.halo.scale.set(t.baseScale * flicker);
+      t.halo.alpha = 0.36 * flicker;
+      t.flame.scale.set(0.32 * (0.85 + 0.25 * flicker));
+      t.flame.rotation = elapsedSec * 1.4 + t.phase;
+    }
+
+    // Center arena rune breathing glow
+    if (this.arenaRuneRing.visible) {
+      this.arenaRuneRing.alpha = 0.34 + 0.14 * Math.sin(elapsedSec * 2.6);
+      this.arenaRuneRing.rotation = elapsedSec * 0.25;
+    }
+    if (this.arenaRuneGlow.visible) {
+      this.arenaRuneGlow.alpha = 0.24 + 0.1 * Math.sin(elapsedSec * 2.2);
+    }
+
+    // Update treasure room chest visual if chestOpened flipped
+    if (this.currentRoom && this.currentRoom.type === 'treasure') {
+      const opened = Boolean(this.currentRoom.chestOpened);
+      if (opened !== this.lastChestOpened) {
+        this.lastChestOpened = opened;
+        this.redrawTreasureChest(this.currentRoom.width * 0.5, this.currentRoom.height * 0.52, opened);
+      }
+      this.treasureGlow.alpha = opened ? 0.16 : 0.42 + 0.16 * Math.sin(elapsedSec * 4);
+    }
+
+    // Animate room doors: red sealed bars vs radiant cyan/gold open portals
+    for (let i = 0; i < this.doors.length; i++) {
+      const door = this.doors[i];
+      door.sealedGfx.visible = !roomCleared;
+      door.openPortalGlow.visible = roomCleared;
+      door.openPortalRing.visible = roomCleared;
+      door.openChevronGfx.visible = roomCleared;
+
+      if (!roomCleared) {
+        door.sealedGfx.alpha = 0.72 + 0.22 * Math.sin(elapsedSec * 6);
+      } else {
+        const pulse = 0.86 + 0.18 * Math.sin(elapsedSec * 5 + i);
+        door.openPortalGlow.alpha = 0.74 * pulse;
+        door.openPortalRing.alpha = 0.82 * pulse;
+        door.openChevronGfx.alpha = 0.5 + 0.48 * Math.sin(elapsedSec * 7);
+      }
+    }
+  }
+
+  getActiveLootBeamCount(): number {
+    return this.activeLootBeamCount;
+  }
+
+  private clearTorchesAndDoors(): void {
+    this.torchLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+    this.doorLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+    this.torches.length = 0;
+    this.doors.length = 0;
+  }
+
+  destroy(): void {
+    this.clearTorchesAndDoors();
+    this.enemiesById.clear();
+    this.telegraphsById.clear();
+    this.lootById.clear();
+    this.floorLayer.destroy({ children: true });
+    this.entityLayer.destroy({ children: true });
+    this.lootLayer.destroy({ children: true });
+  }
+}

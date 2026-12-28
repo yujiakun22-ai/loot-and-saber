@@ -1,65 +1,169 @@
-import { useRef } from 'react';
-import { RARITY_CONFIG, RARITY_ORDER } from './config/constants';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { GameEngine } from './core';
+import { renderPaperDollPortrait } from './render';
+import type { EquipSlot, RarityTier, UiSnapshot } from './types';
+import { EquipmentModal, HudOverlay } from './ui';
 
 /**
  * Root shell for 《龙窟光刃：跨界打宝录》.
- * Mounts the PixiJS v8 viewport container beneath a throttled React HUD overlay layer.
+ * Mounts the 60FPS PixiJS v8 GameEngine beneath a throttled 10Hz React HUD & Equipment Modal.
  */
 export function App() {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<GameEngine | null>(null);
+
+  const [snapshot, setSnapshot] = useState<UiSnapshot | null>(null);
+  const [isEquipmentOpen, setIsEquipmentOpen] = useState(false);
+
+  // Mount & cleanly teardown PixiJS v8 GameEngine (React StrictMode safe)
+  useEffect(() => {
+    const host = canvasHostRef.current;
+    if (!host) return;
+
+    const engine = new GameEngine(host, {
+      onSnapshot: (next) => {
+        setSnapshot(next);
+      },
+      onToggleEquipment: () => {
+        setIsEquipmentOpen((prev) => !prev);
+      },
+      onEscape: () => {
+        setIsEquipmentOpen(false);
+      },
+    });
+
+    engineRef.current = engine;
+    void engine.init();
+
+    return () => {
+      engine.destroy();
+      if (engineRef.current === engine) {
+        engineRef.current = null;
+      }
+    };
+  }, []);
+
+  // Sync modal overlay pause / input blocking cleanly with GameEngine
+  useEffect(() => {
+    engineRef.current?.setModalOpen(isEquipmentOpen);
+  }, [isEquipmentOpen]);
+
+  // Stable action callbacks (prevents unnecessary React.memo re-renders)
+  const handleToggleEquipment = useCallback(() => {
+    setIsEquipmentOpen((prev) => !prev);
+  }, []);
+
+  const handleCloseEquipment = useCallback(() => {
+    setIsEquipmentOpen(false);
+  }, []);
+
+  const handleToggleAutoAttack = useCallback(() => {
+    engineRef.current?.toggleAutoAttack();
+  }, []);
+
+  const handleToggleAutoSkillQ = useCallback(() => {
+    engineRef.current?.toggleAutoSkillQ();
+  }, []);
+
+  const handleRestartDungeon = useCallback(() => {
+    setIsEquipmentOpen(false);
+    engineRef.current?.restartDungeon();
+  }, []);
+
+  const handleTriggerDodge = useCallback(() => {
+    engineRef.current?.triggerDodge();
+  }, []);
+
+  const handleTriggerWeaponSkill = useCallback(() => {
+    engineRef.current?.triggerWeaponSkill();
+  }, []);
+
+  const handleTriggerAwakening = useCallback(() => {
+    engineRef.current?.triggerAwakening();
+  }, []);
+
+  const handleEquipItem = useCallback((uid: string) => {
+    engineRef.current?.equipItem(uid);
+  }, []);
+
+  const handleUnequipSlot = useCallback((slot: EquipSlot) => {
+    engineRef.current?.unequipSlot(slot);
+  }, []);
+
+  const handleEquipBestAll = useCallback(() => {
+    engineRef.current?.equipBestAll();
+  }, []);
+
+  const handleSalvageItem = useCallback((uid: string) => {
+    engineRef.current?.salvageItem(uid);
+  }, []);
+
+  const handleSalvageBelowRarity = useCallback((maxRarity: RarityTier) => {
+    engineRef.current?.salvageBelowRarity(maxRarity);
+  }, []);
+
+  const handleSetAutoFilterRarity = useCallback((rarity: RarityTier | null) => {
+    engineRef.current?.setAutoFilterRarity(rarity);
+  }, []);
+
+  const handleSpawnTestLootBurst = useCallback(() => {
+    engineRef.current?.spawnTestLootBurst();
+  }, []);
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#090b12]">
-      {/* PixiJS v8 WebGL/WebGPU Canvas Mount Target */}
+      {/* PixiJS v8 WebGL Viewport Mount Target */}
       <div
         id="game-canvas-host"
         ref={canvasHostRef}
         className="absolute inset-0 h-full w-full"
       />
 
-      {/* HUD / Overlay Layer (Phase 1+ React UI mounts here via throttled UiSnapshot) */}
-      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-6">
-        <div className="pointer-events-auto flex max-w-lg flex-col items-center gap-4 rounded-2xl border border-amber-500/30 bg-slate-950/85 px-8 py-7 text-center shadow-[0_0_40px_rgba(245,158,11,0.16)] backdrop-blur-md">
-          <div className="inline-flex items-center gap-2 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-3 py-1 text-xs font-medium tracking-wider text-cyan-300">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-cyan-400" />
-            ENGINE BOOTSTRAP READY
+      {/* Brief Startup Loading Overlay until PixiJS initial snapshot arrives */}
+      {!snapshot && (
+        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-[#090b12]/90">
+          <div className="flex flex-col items-center gap-3 rounded-2xl border border-amber-500/35 bg-slate-950/90 px-8 py-6 text-center shadow-2xl">
+            <div className="h-8 w-8 animate-spin rounded-full border-2 border-amber-400 border-t-transparent" />
+            <h1 className="bg-gradient-to-r from-amber-200 via-amber-400 to-cyan-300 bg-clip-text text-xl font-black tracking-wide text-transparent">
+              龙窟光刃：跨界打宝录
+            </h1>
+            <p className="text-xs text-slate-400">正在点亮龙窟火把与光剑引擎...</p>
           </div>
-
-          <h1 className="bg-gradient-to-r from-amber-200 via-amber-400 to-cyan-300 bg-clip-text text-3xl font-black tracking-wide text-transparent">
-            龙窟光刃：跨界打宝录
-          </h1>
-
-          <p className="text-sm leading-relaxed text-slate-300">
-            6 槽实时纸娃娃换装 · 7 阶冲天光柱爆装 · 跨界暗金套装一键觉醒
-          </p>
-
-          <div className="mt-1 flex items-center gap-2">
-            {RARITY_ORDER.map((tier) => {
-              const cfg = RARITY_CONFIG[tier];
-              return (
-                <div
-                  key={tier}
-                  title={`${cfg.tierCode} ${cfg.label}`}
-                  className={`flex flex-col items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold ${
-                    tier === 'darkgold' ? 'darkgold-glow' : ''
-                  }`}
-                  style={{
-                    color: cfg.colorHex,
-                    borderColor: `${cfg.colorHex}66`,
-                    backgroundColor: `${cfg.colorHex}14`,
-                  }}
-                >
-                  <span>{cfg.label}</span>
-                </div>
-              );
-            })}
-          </div>
-
-          <p className="mt-1 text-xs text-slate-500">
-            等待 Phase 1 核心战斗引擎与 HUD 模块接入...
-          </p>
         </div>
-      </div>
+      )}
+
+      {/* Throttled ~10Hz Combat HUD Overlay */}
+      {snapshot && (
+        <HudOverlay
+          snapshot={snapshot}
+          isEquipmentOpen={isEquipmentOpen}
+          onToggleEquipment={handleToggleEquipment}
+          onToggleAutoAttack={handleToggleAutoAttack}
+          onToggleAutoSkillQ={handleToggleAutoSkillQ}
+          onRestartDungeon={handleRestartDungeon}
+          onTriggerDodge={handleTriggerDodge}
+          onTriggerWeaponSkill={handleTriggerWeaponSkill}
+          onTriggerAwakening={handleTriggerAwakening}
+          onQuickEquip={handleEquipItem}
+          onSpawnTestLootBurst={handleSpawnTestLootBurst}
+        />
+      )}
+
+      {/* Real-Time Paper Doll Equipment & 60-Slot Inventory Modal */}
+      {snapshot && (
+        <EquipmentModal
+          isOpen={isEquipmentOpen}
+          snapshot={snapshot}
+          renderPortrait={renderPaperDollPortrait}
+          onClose={handleCloseEquipment}
+          onEquipItem={handleEquipItem}
+          onUnequipSlot={handleUnequipSlot}
+          onEquipBestAll={handleEquipBestAll}
+          onSalvageItem={handleSalvageItem}
+          onSalvageBelowRarity={handleSalvageBelowRarity}
+          onSetAutoFilterRarity={handleSetAutoFilterRarity}
+        />
+      )}
     </div>
   );
 }
