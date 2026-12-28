@@ -4,6 +4,7 @@ import {
   DEFAULT_ROOM_WIDTH,
   DIFFICULTY_CONFIG,
 } from '../config/constants';
+import { HYPER_MIR_GOLD_SCALE, HYPER_MIR_STAT_SCALE } from '../loot';
 import type {
   DifficultyId,
   DungeonChapterId,
@@ -25,7 +26,7 @@ export const ENDLESS_ROOM_HEIGHT = 880;
 export const TOWN_ROOM_WIDTH = DEFAULT_ROOM_WIDTH;
 export const TOWN_ROOM_HEIGHT = DEFAULT_ROOM_HEIGHT;
 
-export type TownStationId = 'portal' | 'blacksmith' | 'blindbox' | 'altar';
+export type TownStationId = 'portal' | 'blacksmith' | 'blindbox' | 'altar' | 'dragon';
 
 export interface TownStationPoint {
   id: TownStationId;
@@ -37,21 +38,21 @@ export interface TownStationPoint {
 }
 
 /**
- * Interactive station coordinates in the Safe Town Plaza (1360x860).
- * North Portal sits at y=215 so its label sits cleanly below the top-center Town Quick-Nav bar.
+ * Authentic sf05 Mengzhong Safe Zone (`盟重省·土城安全区 330:330`) 5 NPC stations (1360x860).
+ * North Portal sits at y=215 so its label sits cleanly below the top-center HUD bar.
  */
 export const TOWN_STATIONS: readonly TownStationPoint[] = [
   {
     id: 'portal',
-    label: '地下城传送门',
+    label: '激情打宝传送 (盟重老兵)',
     x: 680,
     y: 215,
     interactRadius: 125,
-    color: 0x38bdf8,
+    color: 0x00e5ff,
   },
   {
     id: 'blacksmith',
-    label: '无损强化铁匠铺',
+    label: '皇冠至尊锻造师 (无损强化)',
     x: 245,
     y: 430,
     interactRadius: 130,
@@ -59,7 +60,7 @@ export const TOWN_STATIONS: readonly TownStationPoint[] = [
   },
   {
     id: 'blindbox',
-    label: '神秘十连盲盒摊',
+    label: '天关元宝寻宝使 (十连爆光柱)',
     x: 1115,
     y: 430,
     interactRadius: 130,
@@ -67,11 +68,19 @@ export const TOWN_STATIONS: readonly TownStationPoint[] = [
   },
   {
     id: 'altar',
-    label: '暗金碎片祭坛',
+    label: '特戒神装合成师 (免费在线合成)',
     x: 325,
     y: 685,
     interactRadius: 130,
-    color: 0xf59e0b,
+    color: 0xffd700,
+  },
+  {
+    id: 'dragon',
+    label: '圣龙神兽使者 (回收喂圣龙)',
+    x: 1035,
+    y: 685,
+    interactRadius: 130,
+    color: 0xff2e63,
   },
 ] as const;
 
@@ -98,131 +107,134 @@ export interface EnemyArchetypeStats {
   goldValue: number;
 }
 
+const S = HYPER_MIR_STAT_SCALE;
+const G = HYPER_MIR_GOLD_SCALE;
+
 export const ENEMY_ARCHETYPE_STATS: Readonly<Record<EnemyType, EnemyArchetypeStats>> = {
   goblin: {
-    name: '矿坑哥布林',
+    name: '妖月锤兵',
     radius: 22,
-    baseHp: 185,
-    baseAttack: 14,
-    baseDefense: 4,
+    baseHp: 185 * S,
+    baseAttack: 14 * S,
+    baseDefense: 4 * S,
     moveSpeed: 135,
     attackRange: 44,
     attackCooldown: 1.25,
     xpValue: 16,
-    goldValue: 26,
+    goldValue: 26 * G,
   },
   slime: {
-    name: '晶石史莱姆',
+    name: '妖月骷髅',
     radius: 21,
-    baseHp: 165,
-    baseAttack: 12,
-    baseDefense: 3,
+    baseHp: 165 * S,
+    baseAttack: 12 * S,
+    baseDefense: 3 * S,
     moveSpeed: 108,
     attackRange: 40,
     attackCooldown: 1.4,
     xpValue: 14,
-    goldValue: 22,
+    goldValue: 22 * G,
   },
   skeleton: {
-    name: '白骨剑士',
+    name: '绿毒战尸',
     radius: 23,
-    baseHp: 240,
-    baseAttack: 18,
-    baseDefense: 8,
+    baseHp: 240 * S,
+    baseAttack: 18 * S,
+    baseDefense: 8 * S,
     moveSpeed: 126,
     attackRange: 48,
     attackCooldown: 1.2,
     xpValue: 22,
-    goldValue: 34,
+    goldValue: 34 * G,
   },
   necromancer: {
-    name: '死灵咒术师',
+    name: '浴血邪灵法师',
     radius: 24,
-    baseHp: 270,
-    baseAttack: 22,
-    baseDefense: 6,
+    baseHp: 270 * S,
+    baseAttack: 22 * S,
+    baseDefense: 6 * S,
     moveSpeed: 96,
     attackRange: 250,
     attackCooldown: 2.1,
     xpValue: 28,
-    goldValue: 44,
+    goldValue: 44 * G,
   },
   thunder_golem: {
-    name: '雷电石魔',
+    name: '寒冰祖玛雕像',
     radius: 30,
-    baseHp: 420,
-    baseAttack: 26,
-    baseDefense: 16,
+    baseHp: 420 * S,
+    baseAttack: 26 * S,
+    baseDefense: 16 * S,
     moveSpeed: 92,
     attackRange: 58,
     attackCooldown: 1.6,
     xpValue: 36,
-    goldValue: 55,
+    goldValue: 55 * G,
   },
   lava_drake: {
-    name: '熔岩幼龙',
+    name: '紫霞赤月恶魔',
     radius: 28,
-    baseHp: 370,
-    baseAttack: 25,
-    baseDefense: 12,
+    baseHp: 370 * S,
+    baseAttack: 25 * S,
+    baseDefense: 12 * S,
     moveSpeed: 140,
     attackRange: 170,
     attackCooldown: 1.85,
     xpValue: 38,
-    goldValue: 58,
+    goldValue: 58 * G,
   },
   energy_construct: {
-    name: '星能傀儡',
+    name: '残月牛魔战将',
     radius: 27,
-    baseHp: 360,
-    baseAttack: 24,
-    baseDefense: 14,
+    baseHp: 360 * S,
+    baseAttack: 24 * S,
+    baseDefense: 14 * S,
     moveSpeed: 118,
     attackRange: 54,
     attackCooldown: 1.35,
     xpValue: 34,
-    goldValue: 54,
+    goldValue: 54 * G,
   },
   laser_sentry: {
-    name: '激光哨兵',
+    name: '耀阳破魂弓卫',
     radius: 24,
-    baseHp: 300,
-    baseAttack: 26,
-    baseDefense: 10,
+    baseHp: 300 * S,
+    baseAttack: 26 * S,
+    baseDefense: 10 * S,
     moveSpeed: 104,
     attackRange: 270,
     attackCooldown: 1.9,
     xpValue: 34,
-    goldValue: 52,
+    goldValue: 52 * G,
   },
   dragon_guard: {
-    name: '龙人近卫',
+    name: '开天魔龙力士',
     radius: 29,
-    baseHp: 390,
-    baseAttack: 26,
-    baseDefense: 15,
+    baseHp: 390 * S,
+    baseAttack: 26 * S,
+    baseDefense: 15 * S,
     moveSpeed: 128,
     attackRange: 58,
     attackCooldown: 1.3,
     xpValue: 40,
-    goldValue: 64,
+    goldValue: 64 * G,
   },
   elemental_wyrm: {
-    name: '元素飞龙',
+    name: '十彩护法飞龙',
     radius: 30,
-    baseHp: 430,
-    baseAttack: 28,
-    baseDefense: 14,
+    baseHp: 430 * S,
+    baseAttack: 28 * S,
+    baseDefense: 14 * S,
     moveSpeed: 138,
     attackRange: 220,
     attackCooldown: 1.8,
     xpValue: 45,
-    goldValue: 70,
+    goldValue: 70 * G,
   },
   training_dummy: {
-    name: '真龙测伤木桩',
+    name: '土城大刀练功桩',
     radius: 30,
-    baseHp: 999_999,
+    baseHp: 999_999_999,
     baseAttack: 0,
     baseDefense: 0,
     moveSpeed: 0,
@@ -232,76 +244,76 @@ export const ENEMY_ARCHETYPE_STATS: Readonly<Record<EnemyType, EnemyArchetypeSta
     goldValue: 0,
   },
   boss_goblin_king: {
-    name: '黄金矿王·格里德',
+    name: '冥王刺影教主',
     radius: 46,
-    baseHp: 4600,
-    baseAttack: 42,
-    baseDefense: 18,
+    baseHp: 4600 * S,
+    baseAttack: 42 * S,
+    baseDefense: 18 * S,
     moveSpeed: 114,
     attackRange: 84,
     attackCooldown: 1.8,
     xpValue: 260,
-    goldValue: 520,
+    goldValue: 520 * G,
   },
   boss_death_lord: {
-    name: '冥界死神领主',
+    name: '绿毒浴血妖皇',
     radius: 48,
-    baseHp: 5600,
-    baseAttack: 48,
-    baseDefense: 20,
+    baseHp: 5600 * S,
+    baseAttack: 48 * S,
+    baseDefense: 20 * S,
     moveSpeed: 122,
     attackRange: 96,
     attackCooldown: 1.75,
     xpValue: 320,
-    goldValue: 640,
+    goldValue: 640 * G,
   },
   boss_storm_titan: {
-    name: '风暴泰坦领主',
+    name: '紫霞刺影魔神',
     radius: 52,
-    baseHp: 6400,
-    baseAttack: 52,
-    baseDefense: 24,
+    baseHp: 6400 * S,
+    baseAttack: 52 * S,
+    baseDefense: 24 * S,
     moveSpeed: 108,
     attackRange: 100,
     attackCooldown: 1.9,
     xpValue: 380,
-    goldValue: 760,
+    goldValue: 760 * G,
   },
   boss_sword_guardian: {
-    name: '剑冢守卫',
+    name: '残月無雙剑尊',
     radius: 46,
-    baseHp: 5800,
-    baseAttack: 50,
-    baseDefense: 22,
+    baseHp: 5800 * S,
+    baseAttack: 50 * S,
+    baseDefense: 22 * S,
     moveSpeed: 132,
     attackRange: 92,
     attackCooldown: 1.6,
     xpValue: 360,
-    goldValue: 720,
+    goldValue: 720 * G,
   },
   boss_astral_mech: {
-    name: '星穹机甲守望者',
+    name: '黄金耀阳圣主',
     radius: 52,
-    baseHp: 6800,
-    baseAttack: 54,
-    baseDefense: 26,
+    baseHp: 6800 * S,
+    baseAttack: 54 * S,
+    baseDefense: 26 * S,
     moveSpeed: 116,
     attackRange: 110,
     attackCooldown: 1.75,
     xpValue: 420,
-    goldValue: 840,
+    goldValue: 840 * G,
   },
   boss_crimson_dragon: {
-    name: '灭世红莲古龙',
+    name: '开天辟地·十彩神龙皇',
     radius: 58,
-    baseHp: 7400,
-    baseAttack: 56,
-    baseDefense: 24,
+    baseHp: 7400 * S,
+    baseAttack: 56 * S,
+    baseDefense: 24 * S,
     moveSpeed: 120,
     attackRange: 108,
     attackCooldown: 1.75,
     xpValue: 480,
-    goldValue: 960,
+    goldValue: 960 * G,
   },
 };
 
@@ -405,7 +417,7 @@ export function generateChapterDungeon(
   const cfg = CHAPTER_CONFIG[chapterId];
   const [minRooms, maxRooms] = cfg.roomCountRange;
   const totalRooms = randInt(minRooms, maxRooms);
-  const mainCount = totalRooms - 1; // Reserve 1 branching room for guaranteed Treasure Room
+  const mainCount = totalRooms - 1;
 
   const w = DEFAULT_ROOM_WIDTH;
   const h = DEFAULT_ROOM_HEIGHT;
@@ -427,8 +439,7 @@ export function generateChapterDungeon(
 
     const roomW = type === 'boss' ? BOSS_ROOM_WIDTH : w;
     const roomH = type === 'boss' ? BOSS_ROOM_HEIGHT : h;
-    const waveCount =
-      type === 'start' || type === 'boss' ? 1 : 2;
+    const waveCount = type === 'start' || type === 'boss' ? 1 : 2;
 
     const room: DungeonRoom = {
       id: `room_${i}`,
@@ -457,7 +468,6 @@ export function generateChapterDungeon(
     occupied.set(`${gx},${gy}`, i);
 
     if (i < mainCount - 1) {
-      // Prefer moving east with occasional north/south zigs for interesting dungeon silhouettes
       const preferredOrder =
         i === 0 || i === mainCount - 2
           ? [CARDINAL_STEPS[0], CARDINAL_STEPS[1], CARDINAL_STEPS[2]]
@@ -485,7 +495,6 @@ export function generateChapterDungeon(
     }
   }
 
-  // Wire reverse doors along the main chain
   for (let i = 0; i < mainCount - 1; i++) {
     const a = rooms[i];
     const b = rooms[i + 1];
@@ -498,7 +507,6 @@ export function generateChapterDungeon(
     }
   }
 
-  // Attach branching Treasure Room adjacent to the Elite room (or nearest combat room)
   const treasureIndex = rooms.length;
   const treasureId = `room_${treasureIndex}`;
   let attached = false;
@@ -547,8 +555,8 @@ export function generatePhase1Dungeon(
 }
 
 /**
- * Generates a single high-density Endless Abyss colosseum arena floor.
- * Every 5th floor (5, 10, 15, ...) is an Empowered Crossover Boss Rush!
+ * Generates a single high-density `疯狂打宝·通天幻境` colosseum arena floor.
+ * Every 5th floor (5, 10, 15, ...) is an Empowered Mir Overlord Boss Rush!
  */
 export function generateEndlessFloor(floorNumber: number): DungeonRoom {
   const safeFloor = Math.max(1, Math.floor(floorNumber));
@@ -595,13 +603,13 @@ export function createEnemyEntity(opts: {
   const extraAtkScale = opts.atkScaleOverride ?? 1.0;
 
   const maxHp = Math.max(
-    40,
+    40 * S,
     Math.round(
       base.baseHp * chapterMult * diffMeta.enemyHpMultiplier * tierHpMult * extraHpScale,
     ),
   );
   const attack = Math.max(
-    1,
+    S,
     Math.round(
       base.baseAttack *
         chapterMult *
@@ -677,24 +685,24 @@ function getChapterEliteSpec(
   switch (chapterId) {
     case 'ch1_goblin_mine':
       return waveIndex === 0
-        ? { type: 'goblin', name: '精英·金镐哥布林酋长', hpScale: 1.2 }
-        : { type: 'slime', name: '精英·巨型晶矿史莱姆', hpScale: 1.25 };
+        ? { type: 'goblin', name: '精英·冥王重锤统领', hpScale: 1.2 }
+        : { type: 'slime', name: '精英·妖月白骨战将', hpScale: 1.25 };
     case 'ch2_undead_crypt':
       return waveIndex === 0
-        ? { type: 'necromancer', name: '精英·冥火大祭司', hpScale: 1.15 }
-        : { type: 'skeleton', name: '精英·白骨圣殿骑士', hpScale: 1.2 };
+        ? { type: 'necromancer', name: '精英·绿毒大祭司', hpScale: 1.15 }
+        : { type: 'skeleton', name: '精英·浴血修罗骑士', hpScale: 1.2 };
     case 'ch3_thunder_volcano':
       return waveIndex === 0
-        ? { type: 'boss_sword_guardian', name: '精英·青莲剑冢守卫', hpScale: 0.14 }
-        : { type: 'thunder_golem', name: '精英·雷暴熔核石魔', hpScale: 1.15 };
+        ? { type: 'boss_sword_guardian', name: '精英·寒冰残月剑卫', hpScale: 0.14 }
+        : { type: 'thunder_golem', name: '精英·紫霞狂雷祖玛王', hpScale: 1.15 };
     case 'ch4_astral_ruins':
       return waveIndex === 0
-        ? { type: 'energy_construct', name: '精英·星能重装傀儡', hpScale: 1.2 }
-        : { type: 'laser_sentry', name: '精英·脉冲光束哨兵长', hpScale: 1.15 };
+        ? { type: 'energy_construct', name: '精英·残月金甲牛魔王', hpScale: 1.2 }
+        : { type: 'laser_sentry', name: '精英·耀阳至尊神弓长', hpScale: 1.15 };
     case 'ch5_dragon_sanctum':
       return waveIndex === 0
-        ? { type: 'boss_sword_guardian', name: '精英·剑魂幻影', hpScale: 0.16 }
-        : { type: 'dragon_guard', name: '精英·红莲龙卫统领', hpScale: 1.2 };
+        ? { type: 'boss_sword_guardian', name: '精英·开天十彩剑魂', hpScale: 0.16 }
+        : { type: 'dragon_guard', name: '精英·开天魔龙统领', hpScale: 1.2 };
   }
 }
 
@@ -704,15 +712,15 @@ export function getChapterBossSpec(chapterId: DungeonChapterId): {
 } {
   switch (chapterId) {
     case 'ch1_goblin_mine':
-      return { type: 'boss_goblin_king', name: '黄金矿王·格里德' };
+      return { type: 'boss_goblin_king', name: '冥王刺影教主' };
     case 'ch2_undead_crypt':
-      return { type: 'boss_death_lord', name: '冥界死神领主' };
+      return { type: 'boss_death_lord', name: '绿毒浴血妖皇' };
     case 'ch3_thunder_volcano':
-      return { type: 'boss_storm_titan', name: '风暴泰坦领主' };
+      return { type: 'boss_storm_titan', name: '紫霞刺影魔神' };
     case 'ch4_astral_ruins':
-      return { type: 'boss_astral_mech', name: '星穹机甲守望者' };
+      return { type: 'boss_astral_mech', name: '黄金耀阳圣主' };
     case 'ch5_dragon_sanctum':
-      return { type: 'boss_crimson_dragon', name: '灭世红莲古龙' };
+      return { type: 'boss_crimson_dragon', name: '开天辟地·十彩神龙皇' };
   }
 }
 
@@ -730,15 +738,15 @@ const ALL_CROSSOVER_MOBS: readonly EnemyType[] = [
 ];
 
 const ENDLESS_BOSS_ROTATION: readonly { type: EnemyType; title: string }[] = [
-  { type: 'boss_crimson_dragon', title: '深渊灭世红莲古龙' },
-  { type: 'boss_astral_mech', title: '深渊星穹机甲守望者' },
-  { type: 'boss_storm_titan', title: '深渊风暴泰坦领主' },
-  { type: 'boss_death_lord', title: '深渊冥界死神领主' },
-  { type: 'boss_goblin_king', title: '深渊黄金矿王·格里德' },
+  { type: 'boss_crimson_dragon', title: '幻境·开天十彩神龙皇' },
+  { type: 'boss_astral_mech', title: '幻境·黄金耀阳圣主' },
+  { type: 'boss_storm_titan', title: '幻境·紫霞刺影魔神' },
+  { type: 'boss_death_lord', title: '幻境·绿毒浴血妖皇' },
+  { type: 'boss_goblin_king', title: '幻境·冥王刺影教主' },
 ];
 
 /**
- * Generates high-density crossover enemy waves or every-5th-floor Boss Rush for Endless Abyss.
+ * Generates high-density Mir monster waves or every-5th-floor Boss Rush for `疯狂打宝·通天幻境`.
  */
 export function spawnEndlessWaveEnemies(
   room: DungeonRoom,
@@ -769,7 +777,6 @@ export function spawnEndlessWaveEnemies(
       }),
     );
 
-    // Crossover elite lieutenants supporting the Abyssal Boss!
     for (let i = 0; i < 2; i++) {
       const escortType = pickRandom(['dragon_guard', 'energy_construct', 'lava_drake'] as const);
       enemies.push(
@@ -788,7 +795,6 @@ export function spawnEndlessWaveEnemies(
     return enemies;
   }
 
-  // High-density crossover mowing wave + elite
   const mobCount = waveIndex === 0 ? 10 : 12;
   for (let i = 0; i < mobCount; i++) {
     const sp = room.spawnPoints[i % room.spawnPoints.length];
@@ -906,14 +912,13 @@ export function spawnWaveEnemies(
   }
 
   if (room.type === 'treasure') {
-    // 2 quick golden treasure goblins flanking the chest (player can also walk straight to center chest!)
     for (let i = 0; i < 2; i++) {
       const side = i === 0 ? -1 : 1;
       enemies.push(
         createEnemyEntity({
           type: 'goblin',
           tier: 'normal',
-          nameOverride: '黄金盗宝哥布林',
+          nameOverride: '天关寻宝送财童子',
           hpScaleOverride: 0.72,
           x: Math.round(room.width * 0.5 + side * 215),
           y: Math.round(room.height * 0.5 + side * 65),

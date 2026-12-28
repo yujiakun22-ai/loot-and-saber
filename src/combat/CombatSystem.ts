@@ -6,6 +6,7 @@ import {
   DIFFICULTY_CONFIG,
   DODGE_COOLDOWN_SEC,
   DODGE_IFRAME_SEC,
+  ENDLESS_CHAPTER_NAME,
   EQUIP_SLOTS,
   HITSTOP_DURATION_SEC,
   INVENTORY_CAPACITY,
@@ -23,8 +24,9 @@ import {
   DARKGOLD_SET_DEFINITIONS,
   DARKGOLD_SET_ORDER,
   DRAGON_STAGE_SPECS,
+  HYPER_MIR_GOLD_SCALE,
+  HYPER_MIR_STAT_SCALE,
   calculatePlayerStats,
-  computePowerScore,
   craftDarkGoldSetPiece,
   createDefaultEnhancements,
   createEmptyLoadout,
@@ -99,6 +101,14 @@ import {
   type TownStationId,
   type TownStationPoint,
 } from './RoomGenerator';
+import {
+  computeMirCombatPower,
+  formatHeroEngineDropNotice,
+  formatMirMapLocation,
+  resolveMirHeroTitle,
+  resolveUpgradedDragonPetName,
+  upgradeLegacySaveItem,
+} from './MirPowerAndTitle';
 
 export type ProjectileStyle = 'wave' | 'fireball' | 'sword' | 'arrow' | 'orb';
 
@@ -458,7 +468,7 @@ export class CombatSimulation {
   private enhancements: SlotEnhancements = createDefaultEnhancements();
   private inventory: ItemInstance[] = createStarterInventory();
   private stats: PlayerStats;
-  private gold = 480;
+  private gold = 88_000;
   private dust = 30;
   private darkGoldShards = 4;
   private chapterSigils: Partial<Record<DungeonChapterId, number>> = {};
@@ -477,7 +487,7 @@ export class CombatSimulation {
   private facing: 1 | -1 = 1;
   private aimAngle = 0;
   private isMoving = false;
-  private hp = 340;
+  private hp = 340 * HYPER_MIR_STAT_SCALE;
   private shield = 0;
   private maxShield = 0;
   private shieldRefreshTimer = 0;
@@ -747,44 +757,49 @@ export class CombatSimulation {
         ? save.autoFilterRarity
         : null;
 
-    // Hydrate equipment & enhancements cleanly
+    // Hydrate equipment & enhancements cleanly (auto-upgrading pre-hyper-Mir legacy saves!)
+    let sawLegacySave = false;
     const nextEquip = createEmptyLoadout();
     const nextEnh = createDefaultEnhancements();
     for (let i = 0; i < EQUIP_SLOTS.length; i++) {
       const slot = EQUIP_SLOTS[i];
       const loadedItem = save.equipment?.[slot] ?? null;
       if (loadedItem && loadedItem.uid && loadedItem.visual) {
-        const cloned = cloneItem(loadedItem);
-        cloned.powerScore = computePowerScore(cloned);
-        nextEquip[slot] = cloned;
+        const { item: upgraded, wasLegacy } = upgradeLegacySaveItem(cloneItem(loadedItem));
+        if (wasLegacy) sawLegacySave = true;
+        nextEquip[slot] = upgraded;
       }
       nextEnh[slot] = Math.max(0, Math.floor(Number(save.enhancements?.[slot] ?? 0)));
     }
     this.equipment = nextEquip;
     this.enhancements = nextEnh;
 
-    // Hydrate inventory
+    // Hydrate inventory (auto-upgrading pre-hyper-Mir legacy items!)
     const loadedBag: ItemInstance[] = [];
     if (Array.isArray(save.inventory)) {
       for (let i = 0; i < Math.min(save.inventory.length, INVENTORY_CAPACITY); i++) {
         const it = save.inventory[i];
         if (it && it.uid && it.visual) {
-          const cloned = cloneItem(it);
-          cloned.powerScore = computePowerScore(cloned);
-          loadedBag.push(cloned);
+          const { item: upgraded, wasLegacy } = upgradeLegacySaveItem(cloneItem(it));
+          if (wasLegacy) sawLegacySave = true;
+          loadedBag.push(upgraded);
         }
       }
     }
     this.inventory = loadedBag;
 
-    // Hydrate 4-stage Dragon Pet
+    if (sawLegacySave && this.gold > 0 && this.gold < 50_000) {
+      this.gold = Math.max(88_000, this.gold * HYPER_MIR_GOLD_SCALE);
+    }
+
+    // Hydrate 4-stage Divine Beast Pet
     const rawStage = Number(save.dragonPet?.stage ?? 1);
     const stage: DragonStage =
       rawStage >= 4 ? 4 : rawStage === 3 ? 3 : rawStage === 2 ? 2 : 1;
     const spec = DRAGON_STAGE_SPECS[stage];
     this.dragonPet = {
       stage,
-      name: save.dragonPet?.name || spec.name,
+      name: resolveUpgradedDragonPetName(stage, save.dragonPet?.name),
       level: Math.max(spec.requiredLevel, Math.floor(Number(save.dragonPet?.level ?? 1))),
       xp: Math.max(0, Math.round(Number(save.dragonPet?.xp ?? 0))),
       xpToNext: Math.max(50, Math.round(Number(save.dragonPet?.xpToNext ?? 100))),
@@ -800,7 +815,7 @@ export class CombatSimulation {
 
     this.chapterId = this.unlockedChapters[0] ?? 'ch1_goblin_mine';
     this.enterTown(true);
-    this.pushBanner('存档已成功加载，欢迎回到龙窟广场！', 'orange');
+    this.pushBanner('系统：存档已加载，欢迎回到[盟重省·土城安全区](330,330)！', 'orange');
   }
 
   public resetSaveData(): void {
@@ -812,7 +827,7 @@ export class CombatSimulation {
     this.equipment = createStarterLoadout();
     this.enhancements = createDefaultEnhancements();
     this.inventory = createStarterInventory();
-    this.gold = 480;
+    this.gold = 88_000;
     this.dust = 30;
     this.darkGoldShards = 4;
     this.chapterSigils = {};
@@ -837,7 +852,7 @@ export class CombatSimulation {
       autoLootRadius: DRAGON_STAGE_SPECS[1].autoLootRadius,
     };
     this.enterTown(true);
-    this.pushBanner('已重置为全新冒险存档！', 'blue');
+    this.pushBanner('系统：已重置为全新角色，上线赠送 88,000 元宝福利！', 'blue');
   }
 
   /* ==========================================================================
@@ -909,7 +924,7 @@ export class CombatSimulation {
     this.emitLoadoutChanged();
 
     if (wasCombat) {
-      this.pushBanner('安全返回主城，战利品 100% 保留！', 'orange');
+      this.pushBanner('系统：安全返回[盟重省·土城安全区](330,330)，打金战利品 100% 入仓！', 'orange');
     }
   }
 
@@ -963,7 +978,7 @@ export class CombatSimulation {
     this.emitLoadoutChanged();
     const chMeta = CHAPTER_CONFIG[chapterId];
     const diffMeta = DIFFICULTY_CONFIG[difficulty];
-    this.pushBanner(`踏入【${chMeta.name} · ${diffMeta.label}】！`, 'purple');
+    this.pushBanner(`系统：盟重老兵传送至【${chMeta.name} · ${diffMeta.label}】！`, 'purple');
   }
 
   public restartDungeon(
@@ -1059,9 +1074,15 @@ export class CombatSimulation {
         bossType: boss.type,
         floor: floorNumber,
       });
-      this.pushBanner(`🌌 无尽深渊 B${floorNumber}F · 跨界领主【${boss.name}】降临！`, 'red');
+      this.pushBanner(
+        `警告：${ENDLESS_CHAPTER_NAME} B${floorNumber}层 · 终极教主【${boss.name}】降临！`,
+        'red',
+      );
     } else {
-      this.pushBanner(`🌌 无尽深渊 · 第 B${floorNumber} 层开始！`, 'purple');
+      this.pushBanner(
+        `系统：踏入【${ENDLESS_CHAPTER_NAME} · 第 B${floorNumber} 层】，百倍爆率激活！`,
+        'purple',
+      );
     }
   }
 
@@ -1153,13 +1174,11 @@ export class CombatSimulation {
         type: 'epic_drop_flash',
         color: RARITY_CONFIG[result.highestRarity].colorInt,
         rarity: result.highestRarity,
-        itemName: best?.name ?? '暗金盲盒神装',
+        itemName: best?.name ?? '开天十彩神装',
       });
       this.events.push({ type: 'screen_shake', intensity: 10, duration: 0.3 });
       this.pushBanner(
-        result.highestRarity === 'darkgold'
-          ? `【十连盲盒出暗金】锻造出 ${best?.name ?? '暗金史诗'}！`
-          : `【盲盒爆红装】锻造出 ${best?.name ?? '神话神装'}！`,
+        `系统：(*) 恭喜：天关元宝寻宝爆出极品神装《${best?.name ?? '开天十彩神装'}》！`,
         result.highestRarity,
       );
     }
@@ -1190,7 +1209,10 @@ export class CombatSimulation {
       itemName: crafted.name,
     });
     this.events.push({ type: 'screen_shake', intensity: 9, duration: 0.28 });
-    this.pushBanner(`【碎片祭坛兑换】获得暗金神装 ${crafted.name}！`, 'darkgold');
+    this.pushBanner(
+      `系统：(*) 恭喜：使用特戒神装合成炉成功合成了《${crafted.name}》！`,
+      'darkgold',
+    );
     return crafted;
   }
 
@@ -1263,7 +1285,15 @@ export class CombatSimulation {
 
     if (opts.setId) {
       const def = DARKGOLD_SET_DEFINITIONS[opts.setId];
-      const ilvl = this.getCurrentBaseItemLevel() + 8;
+      const setMeta = DARKGOLD_SET_META[opts.setId];
+      let sourceMinIlvl = this.getCurrentBaseItemLevel();
+      for (let c = 0; c < setMeta.sourceChapters.length; c++) {
+        sourceMinIlvl = Math.max(
+          sourceMinIlvl,
+          CHAPTER_CONFIG[setMeta.sourceChapters[c]].baseItemLevel,
+        );
+      }
+      const ilvl = sourceMinIlvl + 8;
       for (let i = 0; i < def.slots.length; i++) {
         const slot = def.slots[i];
         const piece = craftDarkGoldSetPiece(opts.setId, slot, ilvl);
@@ -1516,7 +1546,7 @@ export class CombatSimulation {
       });
     }
 
-    this.pushBanner('测试七阶宝库光柱喷发！', 'darkgold');
+    this.pushBanner('提示：皇冠宝库开启，满屏十彩刺影光柱大爆出！', 'darkgold');
     this.events.push({ type: 'screen_shake', intensity: 8, duration: 0.25 });
   }
 
@@ -1843,7 +1873,7 @@ export class CombatSimulation {
       : 0xf59e0b;
     const awakeningName = primarySet
       ? DARKGOLD_SET_META[primarySet].awakeningName
-      : '光刃超载·星穹觉醒';
+      : '烈火开天·十彩合击';
 
     const target = this.findNearestEnemy(600);
     if (target) {
@@ -1884,7 +1914,7 @@ export class CombatSimulation {
     });
     this.events.push({ type: 'screen_shake', intensity: 16, duration: 0.45 });
     this.events.push({ type: 'hitstop', duration: 0.045 });
-    this.pushBanner(`觉醒爆发：【${awakeningName}】！`, 'darkgold');
+    this.pushBanner(`合击爆发：【${awakeningName}】毁天灭地！`, 'darkgold');
 
     const burstDmg = this.computeBaseHitDamage() * (primarySet ? 5.2 : 4.2);
     this.damageEnemiesInCircle(this.playerX, this.playerY, 480, burstDmg, {
@@ -2346,7 +2376,7 @@ export class CombatSimulation {
             vx: randRange(-110, 110),
             vy: randRange(-110, 110),
             rarity: 'white',
-            amount: randInt(25, 55),
+            amount: randInt(25, 55) * HYPER_MIR_GOLD_SCALE,
           });
         }
       }
@@ -3009,7 +3039,8 @@ export class CombatSimulation {
     const critChance = clamp(this.stats.critRate + (opts?.bonusCrit ?? 0), 0, 0.98);
     const isCrit = opts?.forceCrit || Math.random() < critChance;
     const critMult = isCrit ? this.stats.critDamage : 1.0;
-    const defMitigation = 100 / (100 + Math.max(0, enemy.defense));
+    const defConstant = 100 * HYPER_MIR_STAT_SCALE;
+    const defMitigation = defConstant / (defConstant + Math.max(0, enemy.defense));
     const variance = randRange(0.92, 1.08);
     const finalDamage = Math.max(
       1,
@@ -3327,7 +3358,7 @@ export class CombatSimulation {
           label: nextMeta.name,
         });
         this.pushBanner(
-          `🎉 通关【${curMeta.name}】！已解锁下一章【${nextMeta.name}】！`,
+          `系统：恭喜击杀教主通关【${curMeta.name}】，解锁高爆圣地【${nextMeta.name}】！`,
           'darkgold',
         );
       }
@@ -3335,10 +3366,10 @@ export class CombatSimulation {
       this.events.push({
         type: 'chapter_unlocked',
         chapterId: 'endless',
-        label: '无尽深渊塔',
+        label: ENDLESS_CHAPTER_NAME,
       });
       this.pushBanner(
-        '🌌 通关【远古真龙圣殿】！终局模式【无尽深渊塔】已解锁！',
+        `系统：恭喜通关【开天辟地·巅峰神殿】，终局圣地【${ENDLESS_CHAPTER_NAME}】已开启！`,
         'darkgold',
       );
     }
@@ -3585,13 +3616,13 @@ export class CombatSimulation {
         type: 'damage_number',
         x: this.playerX,
         y: this.playerY - 46,
-        text: '光荣重整!',
+        text: '复活神戒护体!',
         value: this.stats.maxHp,
         kind: 'heal',
         color: 0x4ade80,
         scale: 1.35,
       });
-      this.pushBanner('光荣重整，战利品 100% 保留！', 'orange');
+      this.pushBanner('提示：复活护体神威触发，满血再战且爆装 100% 保留！', 'orange');
     }
   }
 
@@ -3743,7 +3774,7 @@ export class CombatSimulation {
 
       this.secondsSinceHighDrop = 0;
       this.events.push({ type: 'screen_shake', intensity: 14, duration: 0.45 });
-      this.pushBanner(`领主【${enemy.name}】击破！满地神装光柱大爆发！`, 'darkgold');
+      this.pushBanner(`系统：教主【${enemy.name}】已被击杀，满屏十彩光柱狂暴爆出！`, 'darkgold');
       return;
     }
 
@@ -3894,8 +3925,15 @@ export class CombatSimulation {
         rarity: opts.rarity,
         itemName: opts.item.name,
       });
-      const prefix = opts.rarity === 'darkgold' ? '【暗金史诗】' : '【神话神装】';
-      this.pushBanner(`${prefix} 掉落 ${opts.item.name}！`, opts.rarity);
+      const dropLoc = formatMirMapLocation({
+        mode: this.mode,
+        chapterId: this.chapterId,
+        endlessFloor: this.endlessFloor,
+        x: opts.x,
+        y: opts.y,
+        roomIndex: this.currentRoomIndex,
+      });
+      this.pushBanner(formatHeroEngineDropNotice(opts.item.name, dropLoc), opts.rarity);
     }
   }
 
@@ -4124,7 +4162,7 @@ export class CombatSimulation {
         type: 'damage_number',
         x: this.playerX + randRange(-16, 16),
         y: this.playerY - 38,
-        text: `+${amt}G`,
+        text: `+${formatCompactNumber(amt)}元宝`,
         value: amt,
         kind: 'gold',
         color: 0xfbbf24,
@@ -4134,7 +4172,7 @@ export class CombatSimulation {
         type: 'loot_picked',
         kind: 'gold',
         rarity: 'white',
-        label: `+${amt} 金币`,
+        label: `+${amt} 元宝`,
         amount: amt,
       });
       return;
@@ -4170,7 +4208,7 @@ export class CombatSimulation {
         type: 'loot_picked',
         kind: 'darkgold_shard',
         rarity: 'darkgold',
-        label: `暗金碎片 +${amt}`,
+        label: `十彩神石 +${amt}`,
         amount: amt,
       });
       return;
@@ -4184,7 +4222,7 @@ export class CombatSimulation {
         type: 'loot_picked',
         kind: 'chapter_sigil',
         rarity: 'orange',
-        label: `章节印记 +${amt}`,
+        label: `教主令牌 +${amt}`,
         amount: amt,
       });
       return;
@@ -4215,11 +4253,11 @@ export class CombatSimulation {
         type: 'loot_picked',
         kind: 'dragon_chest',
         rarity: 'darkgold',
-        label: `龙之珍藏宝箱 (+${count} 件高阶神装)`,
+        label: `圣龙天关宝匣 (+${count} 件高阶神装)`,
         amount: count,
       });
       this.pushBanner(
-        `【星辰彩金神龙】开启龙之珍藏宝箱，额外收获 ${count} 件高阶神装！`,
+        `提示：【${this.dragonPet.name}】开启圣龙天关宝匣，额外爆出 ${count} 件高阶刺影神装！`,
         'darkgold',
       );
       return;
@@ -4238,7 +4276,7 @@ export class CombatSimulation {
           type: 'loot_picked',
           kind: 'item',
           rarity: item.rarity,
-          label: `小龙吞噬 ${item.name} (+${item.dustValue}粉尘)`,
+          label: `圣龙吞噬回收 ${item.name} (+${item.sellValue}元宝)`,
           item,
         });
         return;
@@ -4324,7 +4362,7 @@ export class CombatSimulation {
         color: 0xfbbf24,
       });
       this.pushBanner(
-        `【小龙进化】蜕变为 ${this.dragonPet.stage}阶 · ${this.dragonPet.name}！`,
+        `系统：恭喜！护体神兽进化为【${this.dragonPet.name}】！`,
         'darkgold',
       );
     }
@@ -4386,10 +4424,10 @@ export class CombatSimulation {
           bossName: boss.name,
           bossType: boss.type,
         });
-        this.pushBanner(`领主现身：【${boss.name}】！`, 'red');
+        this.pushBanner(`警告：终极教主【${boss.name}】现身！`, 'red');
       }
     } else if (room.type === 'treasure' && !room.chestOpened) {
-      this.pushBanner('发现隐藏秘宝室！靠近中央黄金宝箱即可开启！', 'orange');
+      this.pushBanner('提示：发现天关秘宝殿，靠近中央皇冠宝匣即可爆出光柱！', 'orange');
     }
   }
 
@@ -4420,7 +4458,7 @@ export class CombatSimulation {
         if (room.type === 'treasure' && !room.chestOpened) {
           this.openTreasureChest(room);
         } else if (room.type === 'boss') {
-          this.pushBanner('地牢通关！点击「安全回城」锻造强化或挑战下一章！', 'darkgold');
+          this.pushBanner('系统：当前圣地教主已清剿！可点击「回城」合成强化或挑战下一圣地！', 'darkgold');
         } else if (this.mode === 'endless') {
           if (this.endlessFloor > this.highestEndlessFloor) {
             this.highestEndlessFloor = this.endlessFloor;
@@ -4431,7 +4469,7 @@ export class CombatSimulation {
             highestFloor: this.highestEndlessFloor,
           });
           this.pushBanner(
-            `⚡ B${this.endlessFloor}F 清剿完成！前往北方传送门进入 B${this.endlessFloor + 1}F！`,
+            `系统：幻境 B${this.endlessFloor}层清剿完毕！踏入北方传送阵进入 B${this.endlessFloor + 1}层！`,
             'purple',
           );
         }
@@ -4488,7 +4526,7 @@ export class CombatSimulation {
       color: 0xfbbf24,
     });
     this.events.push({ type: 'screen_shake', intensity: 10, duration: 0.3 });
-    this.pushBanner('黄金秘宝盒轰然开启！橙红暗金光柱喷涌！', 'darkgold');
+    this.pushBanner('提示：天关皇冠宝匣轰然开启，耀阳与开天十彩光柱喷涌！', 'darkgold');
 
     const chestTiers: RarityTier[] = [
       'darkgold',
@@ -4528,7 +4566,7 @@ export class CombatSimulation {
         vx: Math.cos(ang) * randRange(70, 180),
         vy: Math.sin(ang) * randRange(70, 180),
         rarity: 'white',
-        amount: randInt(55, 95),
+        amount: randInt(55, 95) * HYPER_MIR_GOLD_SCALE,
       });
     }
   }
@@ -4544,7 +4582,27 @@ export class CombatSimulation {
     const primarySet = getPrimaryAwakeningSet(this.stats.activeSets);
     const awakeningName = primarySet
       ? DARKGOLD_SET_META[primarySet].awakeningName
-      : '光刃超载·星穹觉醒';
+      : '烈火开天·十彩合击';
+    const combatPower = computeMirCombatPower(
+      this.stats,
+      this.equipment,
+      this.enhancements,
+      this.dragonPet.stage,
+    );
+    const heroTitle = resolveMirHeroTitle(
+      combatPower,
+      this.stats,
+      this.equipment,
+      this.highestEndlessFloor,
+    );
+    const mapLoc = formatMirMapLocation({
+      mode: this.mode,
+      chapterId: this.chapterId,
+      endlessFloor: this.endlessFloor,
+      x: this.playerX,
+      y: this.playerY,
+      roomIndex: this.currentRoomIndex,
+    });
 
     const gridRooms: MinimapRoomSnapshot[] =
       this.mode === 'town'
@@ -4582,6 +4640,13 @@ export class CombatSimulation {
       playerHp: Math.round(this.hp),
       playerMaxHp: this.stats.maxHp,
       playerShield: Math.round(this.shield),
+      playerPos: {
+        x: Math.round(this.playerX),
+        y: Math.round(this.playerY),
+      },
+      mapCoordText: mapLoc.mapCoordText,
+      combatPower,
+      heroTitle,
       playerStats: {
         ...this.stats,
         hp: Math.round(this.hp),

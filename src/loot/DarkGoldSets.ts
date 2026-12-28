@@ -72,7 +72,7 @@ export const DARKGOLD_SET_DEFINITIONS: Readonly<
     id: 'dragon_sovereign',
     name: DARKGOLD_SET_META.dragon_sovereign.name,
     englishName: DARKGOLD_SET_META.dragon_sovereign.englishName,
-    shortTag: '西幻巅峰 · 6件套',
+    shortTag: '十彩终极 · 每0.2秒变色 · 6件套',
     maxPieces: 6,
     awakeningThreshold: 4,
     slots: DARKGOLD_SET_META.dragon_sovereign.slots,
@@ -88,38 +88,38 @@ export const DARKGOLD_SET_DEFINITIONS: Readonly<
     accentColor: DARKGOLD_SET_META.dragon_sovereign.accentColor,
     awakeningName: DARKGOLD_SET_META.dragon_sovereign.awakeningName,
     awakeningDescription:
-      '化作赤金龙皇无敌 6 秒，持续朝前方扫射毁天灭地的炙热灭世龙息与炎陨轰炸！',
+      '背后浮现十彩神龙战神法相无敌 6 秒，刀刀劈出十彩裂地开天剑波与耀阳流星火雨洗地！',
     awakeningDurationSec: DARKGOLD_SET_META.dragon_sovereign.awakeningDurationSec,
     tiers: [
       {
         pieces: 2,
-        title: '2件 · 龙炎初燃',
-        description: '攻击力 +35%，普攻附带真龙灼烧，周身燃起火星粒子。',
+        title: '2件 · 烈火刺影',
+        description: '攻击力 +35%，刀刀附带开天烈火灼烧切割，周身燃起十彩星芒。',
         bonuses: { atkPct: 0.35 },
       },
       {
         pieces: 3,
-        title: '3件 · 龙焰剑波',
-        description: '攻击力 +15%，每次挥砍向前喷射扇形穿透龙焰波，胸甲点亮岩浆纹。',
+        title: '3件 · 开天剑波',
+        description: '攻击力 +15%，每次挥砍向前迸发穿透十彩开天火龙气，神甲棘刺流光暴涨。',
         bonuses: { atkPct: 0.15 },
       },
       {
         pieces: 4,
-        title: '4件 · 炎皇庇佑',
-        description: '全伤害 +45%，受到伤害降低 25%，解锁觉醒大招并展开炽焰双翼。',
+        title: '4件 · 十彩流光',
+        description: '全伤害 +45%，伤害减免 +25%，激活全身 0.2 秒十彩变色与合击大招！',
         bonuses: { atkPct: 0.45, damageReduction: 0.25, unlocksAwakening: true },
       },
       {
         pieces: 5,
-        title: '5件 · 熔岩爆裂',
-        description: '暴击率 +25%，击杀怪物原地触发熔岩喷发，脚步踩出燃烧熔岩足迹。',
+        title: '5件 · 灭世火墙',
+        description: '暴击率 +25%，击杀怪物原地引爆十彩烈焰火墙，脚踏十彩旋转魂环。',
         bonuses: { critRate: 0.25 },
       },
       {
         pieces: 6,
-        title: '6件 · 真龙降临',
+        title: '6件 · 开天辟地',
         description:
-          '攻击力 +100%、最大生命 +50%，背后浮现巨龙虚影，觉醒进化为【真龙降临·灭世龙息】！',
+          '攻击力 +100%、最大生命 +50%，晋升皇冠至尊主宰，合击进化为【开天辟地·十彩灭世斩】！',
         bonuses: { atkPct: 1.0, hpPct: 0.5, unlocksUltimate: true },
       },
     ],
@@ -129,7 +129,7 @@ export const DARKGOLD_SET_DEFINITIONS: Readonly<
     id: 'astral_saber',
     name: DARKGOLD_SET_META.astral_saber.name,
     englishName: DARKGOLD_SET_META.astral_saber.englishName,
-    shortTag: '科幻巅峰 · 6件套',
+    shortTag: '耀阳至尊 · 黄金双斩 · 6件套',
     maxPieces: 6,
     awakeningThreshold: 4,
     slots: DARKGOLD_SET_META.astral_saber.slots,
@@ -145,19 +145,19 @@ export const DARKGOLD_SET_DEFINITIONS: Readonly<
     accentColor: DARKGOLD_SET_META.astral_saber.accentColor,
     awakeningName: DARKGOLD_SET_META.astral_saber.awakeningName,
     awakeningDescription:
-      '展开全屏星能光阵，召唤巨型霓虹光剑从天刺落并引发交叉全屏激光扫射 5.5 秒！',
+      '展开黄金耀阳合击大阵，召唤至尊破魂光刃从天刺落并引发全屏黄金十字剑气绞杀 5.5 秒！',
     awakeningDurationSec: DARKGOLD_SET_META.astral_saber.awakeningDurationSec,
     tiers: [
       {
         pieces: 2,
-        title: '2件 · 霓虹超频',
-        description: '攻速 +35%，光剑斩击半径 +30%，光刃呈现高饱和青紫霓虹流光。',
+        title: '2件 · 耀阳狂暴',
+        description: '攻速 +35%，双斩旋刃攻击范围 +30%，刀锋绽放炽金绯红流光。',
         bonuses: { attackSpeed: 0.35, rangePct: 0.3 },
       },
       {
         pieces: 3,
-        title: '3件 · 折光裂波',
-        description: '移速 +20%，普攻分裂出 2 道高速反弹激光刃波，带蓝白推进尾焰。',
+        title: '3件 · 黄金半月波',
+        description: '移速 +20%，普攻分裂出 2 道高速折返黄金半月剑气横扫群怪。',
         bonuses: {
           moveSpeed: 0.2,
           grantAffix: { id: 'sword_wave', potency: 1.5 },
@@ -165,21 +165,21 @@ export const DARKGOLD_SET_DEFINITIONS: Readonly<
       },
       {
         pieces: 4,
-        title: '4件 · 全息护盾',
-        description: '暴击伤害 +80%，每 5 秒自动刷新吸收护盾，解锁基础觉醒大招。',
+        title: '4件 · 耀阳护体盾',
+        description: '暴击伤害 +80%，每 5 秒自动凝聚黄金护体真气盾，解锁合击大招。',
         bonuses: { critDamage: 0.8, unlocksAwakening: true },
       },
       {
         pieces: 5,
-        title: '5件 · 浮游激光阵',
-        description: '身旁常驻 4 把高速旋转激光浮游光剑自动切割周围敌人。',
+        title: '5件 · 至尊护体刃',
+        description: '周身常驻 4 把高速旋转黄金耀阳飞刃自动切割逼近妖魔。',
         bonuses: { grantAffix: { id: 'orbit_swords', potency: 4 } },
       },
       {
         pieces: 6,
-        title: '6件 · 超新星光剑',
+        title: '6件 · 黄金耀阳尊',
         description:
-          '攻击力 +55%、暴击率 +25%，周身环绕星轨光环，觉醒进化为【超新星·光子剑阵】！',
+          '攻击力 +55%、暴击率 +25%，脚踏黄金耀阳魂环，合击进化为【黄金耀阳·至尊千刃阵】！',
         bonuses: { atkPct: 0.55, critRate: 0.25, unlocksUltimate: true },
       },
     ],
@@ -189,7 +189,7 @@ export const DARKGOLD_SET_DEFINITIONS: Readonly<
     id: 'celestial_lotus',
     name: DARKGOLD_SET_META.celestial_lotus.name,
     englishName: DARKGOLD_SET_META.celestial_lotus.englishName,
-    shortTag: '东方巅峰 · 6件套',
+    shortTag: '寒冰残月 · 無雙天尊 · 6件套',
     maxPieces: 6,
     awakeningThreshold: 4,
     slots: DARKGOLD_SET_META.celestial_lotus.slots,
@@ -205,31 +205,31 @@ export const DARKGOLD_SET_DEFINITIONS: Readonly<
     accentColor: DARKGOLD_SET_META.celestial_lotus.accentColor,
     awakeningName: DARKGOLD_SET_META.celestial_lotus.awakeningName,
     awakeningDescription:
-      '九霄剑匣彻底开启，无数青金仙剑化作漫天剑海追踪绞杀全屏敌人 5 秒！',
+      '寒冰乾坤符匣全开，万道残月冰魄神剑化作漫天剑海追踪绞杀全屏怪物 5 秒！',
     awakeningDurationSec: DARKGOLD_SET_META.celestial_lotus.awakeningDurationSec,
     tiers: [
       {
         pieces: 2,
-        title: '2件 · 御剑乘风',
-        description: '移速 +25%、攻速 +20%，普攻额外御出 2 把自动追踪飞剑。',
+        title: '2件 · 残月御剑',
+        description: '移速 +25%、攻速 +20%，普攻额外御出 2 把寒冰追踪灵剑。',
         bonuses: { moveSpeed: 0.25, attackSpeed: 0.2 },
       },
       {
         pieces: 3,
-        title: '3件 · 青莲剑爆',
-        description: '攻击力 +25%，飞剑命中触发青莲剑气范围炸裂，剑匣悬空发光。',
+        title: '3件 · 寒冰爆裂',
+        description: '攻击力 +25%，飞剑命中触发寒冰刺影范围冰爆，符匣悬空流光。',
         bonuses: { atkPct: 0.25 },
       },
       {
         pieces: 4,
-        title: '4件 · 幻影追魂',
-        description: '暴击率 +25%，暴击时额外召唤 3 把青色幻影剑穿刺目标，解锁觉醒大招。',
+        title: '4件 · 無雙追魂',
+        description: '暴击率 +25%，暴击时额外召唤 3 把残月幻影剑穿刺目标，解锁合击大招。',
         bonuses: { critRate: 0.25, unlocksAwakening: true },
       },
       {
         pieces: 5,
         title: '5件 · 八卦剑轮',
-        description: '攻速 +25%，背后八卦剑轮定期向全屏发射 8 向穿透剑气。',
+        description: '攻速 +25%，背后寒冰残月八卦剑轮定期向全屏齐射 8 向穿透剑气。',
         bonuses: {
           attackSpeed: 0.25,
           grantAffix: { id: 'sword_wave', potency: 1.55 },
@@ -237,9 +237,9 @@ export const DARKGOLD_SET_DEFINITIONS: Readonly<
       },
       {
         pieces: 6,
-        title: '6件 · 万剑归宗',
+        title: '6件 · 無雙天尊',
         description:
-          '攻击力 +65%、暴击伤害 +65%，青莲仙气环绕，觉醒进化为【万剑归宗·九天剑雨】！',
+          '攻击力 +65%、暴击伤害 +65%，冰魄剑气护体，合击进化为【残月無雙·寒冰万剑阵】！',
         bonuses: { atkPct: 0.65, critDamage: 0.65, unlocksUltimate: true },
       },
     ],
@@ -249,7 +249,7 @@ export const DARKGOLD_SET_DEFINITIONS: Readonly<
     id: 'asgard_thunder',
     name: DARKGOLD_SET_META.asgard_thunder.name,
     englishName: DARKGOLD_SET_META.asgard_thunder.englishName,
-    shortTag: '北欧雷电 · 4件套',
+    shortTag: '紫霞刺影 · 狂雷法神 · 4件套',
     maxPieces: 4,
     awakeningThreshold: 4,
     slots: DARKGOLD_SET_META.asgard_thunder.slots,
@@ -263,13 +263,13 @@ export const DARKGOLD_SET_DEFINITIONS: Readonly<
     accentColor: DARKGOLD_SET_META.asgard_thunder.accentColor,
     awakeningName: DARKGOLD_SET_META.asgard_thunder.awakeningName,
     awakeningDescription:
-      '引动阿斯加德雷暴，全屏连续劈落 20 道巨型紫金天雷并引发麻痹连锁电弧！',
+      '引动紫霞境地九天狂雷，全屏连续劈落 20 道巨型紫金灭天雷柱并引发麻痹连锁电弧！',
     awakeningDurationSec: DARKGOLD_SET_META.asgard_thunder.awakeningDurationSec,
     tiers: [
       {
         pieces: 2,
-        title: '2件 · 雷神连锁',
-        description: '攻击力 +25%，普攻高概率触发强效连锁天雷弹射周围敌人。',
+        title: '2件 · 紫霞疾光',
+        description: '攻击力 +25%，普攻高概率触发紫霞疾光雷电在敌群间连锁弹射。',
         bonuses: {
           atkPct: 0.25,
           grantAffix: { id: 'chain_lightning', potency: 1.65 },
@@ -277,15 +277,15 @@ export const DARKGOLD_SET_DEFINITIONS: Readonly<
       },
       {
         pieces: 3,
-        title: '3件 · 疾雷狂奔',
-        description: '移速 +30%、攻速 +25%，全身窜动电弧护体。',
+        title: '3件 · 狂雷护体',
+        description: '移速 +30%、攻速 +25%，全身窜动紫霞雷电护体电弧。',
         bonuses: { moveSpeed: 0.3, attackSpeed: 0.25 },
       },
       {
         pieces: 4,
-        title: '4件 · 雷神审判',
+        title: '4件 · 紫霞天劫',
         description:
-          '攻击力 +45%、暴击伤害 +45%，解锁专属觉醒大招【雷神审判】！',
+          '攻击力 +45%、暴击伤害 +45%，解锁专属合击大招【紫霞天劫·灭世雷暴】！',
         bonuses: {
           atkPct: 0.45,
           critDamage: 0.45,
@@ -300,7 +300,7 @@ export const DARKGOLD_SET_DEFINITIONS: Readonly<
     id: 'abyss_reaper',
     name: DARKGOLD_SET_META.abyss_reaper.name,
     englishName: DARKGOLD_SET_META.abyss_reaper.englishName,
-    shortTag: '暗黑收割 · 4件套',
+    shortTag: '浴血绿毒 · 刺影修罗 · 4件套',
     maxPieces: 4,
     awakeningThreshold: 4,
     slots: DARKGOLD_SET_META.abyss_reaper.slots,
@@ -314,19 +314,19 @@ export const DARKGOLD_SET_DEFINITIONS: Readonly<
     accentColor: DARKGOLD_SET_META.abyss_reaper.accentColor,
     awakeningName: DARKGOLD_SET_META.abyss_reaper.awakeningName,
     awakeningDescription:
-      '化身深渊幽影瞬移连斩全屏敌人 15 次，每一斩伴随绯紫暗影爆破与高额吸血！',
+      '施展十步一杀化身绿毒浴血残影瞬移连斩全屏妖魔 15 次，刀刀附带剧毒爆破与巨额虹魔吸血！',
     awakeningDurationSec: DARKGOLD_SET_META.abyss_reaper.awakeningDurationSec,
     tiers: [
       {
         pieces: 2,
-        title: '2件 · 噬魂鬼步',
-        description: '攻击吸血 +10%、移速 +18%，移动留下深渊鬼火足迹。',
+        title: '2件 · 虹魔鬼步',
+        description: '虹魔吸血 +10%、移速 +18%，移动留下绿毒幽冥火印。',
         bonuses: { lifesteal: 0.1, moveSpeed: 0.18 },
       },
       {
         pieces: 3,
-        title: '3件 · 幽影补刀',
-        description: '暴击率 +22%，暴击时触发幽影分身残影额外追击一刀。',
+        title: '3件 · 刺影残斩',
+        description: '暴击率 +22%，暴击时化出浴血刺影残影额外瞬斩一刀。',
         bonuses: {
           critRate: 0.22,
           grantAffix: { id: 'afterimage', potency: 1.45 },
@@ -334,9 +334,9 @@ export const DARKGOLD_SET_DEFINITIONS: Readonly<
       },
       {
         pieces: 4,
-        title: '4件 · 死神领域',
+        title: '4件 · 绿毒血狱',
         description:
-          '攻击力 +45%、暴击伤害 +55%，解锁专属觉醒大招【死神领域】！',
+          '攻击力 +45%、暴击伤害 +55%，解锁专属合击大招【十步一杀·绿毒血狱】！',
         bonuses: {
           atkPct: 0.45,
           critDamage: 0.55,
@@ -351,7 +351,7 @@ export const DARKGOLD_SET_DEFINITIONS: Readonly<
     id: 'greed_dragon',
     name: DARKGOLD_SET_META.greed_dragon.name,
     englishName: DARKGOLD_SET_META.greed_dragon.englishName,
-    shortTag: '极致刷宝 · 3件套',
+    shortTag: '皇冠会员 · 百倍打金 · 3件套',
     maxPieces: 3,
     awakeningThreshold: 3,
     slots: DARKGOLD_SET_META.greed_dragon.slots,
@@ -364,20 +364,20 @@ export const DARKGOLD_SET_DEFINITIONS: Readonly<
     accentColor: DARKGOLD_SET_META.greed_dragon.accentColor,
     awakeningName: DARKGOLD_SET_META.greed_dragon.awakeningName,
     awakeningDescription:
-      '召唤黄金龙王宝库从天而降，轰炸全屏敌人并洒下满地金币喷泉与额外神装！',
+      '引动沙城皇冠元宝宝库从天轰炸清屏，洒下漫天元宝喷泉并保底爆出高阶刺影光柱！',
     awakeningDurationSec: DARKGOLD_SET_META.greed_dragon.awakeningDurationSec,
     tiers: [
       {
         pieces: 2,
-        title: '2件 · 黄金聚宝',
-        description: '金币获取 +100%、装备爆率 +40%，轻松混搭其他 3~4 件套。',
+        title: '2件 · 皇冠回收',
+        description: '元宝回收 +100%、百倍爆率 +40%，可自由混搭其他 3~4 件刺影套装。',
         bonuses: { goldFind: 1.0, magicFind: 0.4 },
       },
       {
         pieces: 3,
-        title: '3件 · 龙王暴富雨',
+        title: '3件 · 百倍爆率',
         description:
-          '攻击力 +30%、装备爆率 +35%，击杀精英/BOSS 额外多爆 1~3 道保底高阶光柱，解锁【黄金龙王暴富雨】！',
+          '攻击力 +30%、百倍爆率 +35%，击杀精英/教主额外多爆 1~3 道高阶光柱，解锁【百倍爆率·元宝天降】！',
         bonuses: {
           atkPct: 0.3,
           magicFind: 0.35,
@@ -414,7 +414,7 @@ export function getSetPieceTemplateId(
 }
 
 /**
- * Picks the strongest Dark Gold set whose Awakening Ultimate is unlocked
+ * Picks the strongest Ten-Color Ciying set whose Awakening Ultimate is unlocked
  * (4~6pc for 4/6-piece sets, or 3pc for `greed_dragon`), prioritizing full Ultimate unlocks
  * and higher piece counts. Returns `null` if no set has unlocked Awakening yet.
  */

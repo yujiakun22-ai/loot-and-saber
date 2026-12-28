@@ -2,18 +2,22 @@ import React from 'react';
 import {
   DARKGOLD_SET_META,
   RARITY_CONFIG,
-  SLOT_LABELS,
   WEAPON_ARCHETYPE_META,
 } from '../config/constants';
 import { getSetTierSummaries } from '../loot';
 import type { ActiveSetBonus, ItemInstance, RarityTier } from '../types';
-import { formatCompactNumber } from '../utils/math';
 import { GildedCornerOrnament, GildedDivider, GildedIcon } from './gildedChrome';
 import {
   I3RarityCornerFrame,
   ItemIconSvg,
+  MIR_SLOT_LABELS,
   TRIGGER_AFFIX_DESCRIPTIONS,
+  formatMirExact,
+  formatMirWan,
+  getItemCiyingTierName,
   getRarityCardStyle,
+  isItemPrismatic,
+  isZeroTwoSecPrismatic,
   itemToIconProps,
 } from './itemVisuals';
 
@@ -36,29 +40,38 @@ const TrendArrow: React.FC<{ up: boolean; className?: string }> = ({
     fill="currentColor"
     aria-hidden="true"
   >
-    {up ? <polygon points="5,1.5 9,8.5 1,8.5" /> : <polygon points="1,1.5 9,1.5 5,8.5" />}
+    {up ? <polygon points="5,1.2 9.2,8.6 0.8,8.6" /> : <polygon points="0.8,1.4 9.2,1.4 5,8.8" />}
   </svg>
 );
 
-function getCornerTone(rarity: RarityTier): 'gold' | 'crimson' | 'emerald' | 'darkgold' {
-  if (rarity === 'darkgold') return 'darkgold';
+function getCornerTone(
+  rarity: RarityTier,
+  prismatic: boolean,
+): 'gold' | 'crimson' | 'emerald' | 'darkgold' | 'prismatic' {
+  if (prismatic || rarity === 'darkgold') return 'prismatic';
   if (rarity === 'red') return 'crimson';
   if (rarity === 'green') return 'emerald';
   return 'gold';
 }
 
-function renderDelta(current: number, baseline: number | undefined, suffix = ''): React.ReactNode {
+function renderDelta(
+  current: number,
+  baseline: number | undefined,
+  mode: 'stat' | 'float' = 'stat',
+  suffix = '',
+): React.ReactNode {
   if (baseline === undefined) return null;
   const diff = current - baseline;
   if (Math.abs(diff) < 0.005) return null;
   const isUp = diff > 0;
   const formatted =
-    Number.isInteger(diff) || Math.abs(diff) >= 10
-      ? `${isUp ? '+' : ''}${Math.round(diff)}${suffix}`
-      : `${isUp ? '+' : ''}${diff.toFixed(2)}${suffix}`;
+    mode === 'float'
+      ? `${isUp ? '+' : '-'}${Math.abs(diff).toFixed(2)}${suffix}`
+      : `${isUp ? '+' : '-'}${formatMirWan(Math.abs(diff), 1)}${suffix}`;
+
   return (
     <span
-      className={`gilded-num ml-1.5 inline-flex items-center gap-0.5 text-[11px] font-bold ${
+      className={`gilded-num ml-1.5 inline-flex items-center gap-0.5 text-[10.5px] font-extrabold ${
         isUp ? 'text-emerald-400' : 'text-rose-400'
       }`}
     >
@@ -69,9 +82,10 @@ function renderDelta(current: number, baseline: number | undefined, suffix = '')
 }
 
 /**
- * Heirloom Dark Gilded Forge ARPG gear inspection & comparison plaque.
- * Displays rarity-forged double bevels, power delta, base stats, stat affixes,
- * highlighted trigger mechanism affixes, and Dark Gold set tier progression.
+ * HERO Engine × Scheme M3 Ten-Color Ciying Equipment Inspection & Comparison Card.
+ * Features static multi-stop rainbow-gold prismatic border for `darkgold`/prismatic gear,
+ * `★极品` & `ciyingTierName` badges, million-scale `▲ +xxx万 战力` comparison,
+ * cyan-bracketed Ciying trigger affixes, and full set awakening progression lines.
  */
 export const ItemTooltip: React.FC<ItemTooltipProps> = React.memo(
   ({
@@ -83,7 +97,12 @@ export const ItemTooltip: React.FC<ItemTooltipProps> = React.memo(
     hintText,
   }) => {
     const rarityCfg = RARITY_CONFIG[item.rarity];
-    const isDarkGold = item.rarity === 'darkgold';
+    const prismatic = isItemPrismatic(item);
+    const zeroTwoCycling = isZeroTwoSecPrismatic(item);
+    const ciyingTierName = getItemCiyingTierName(item);
+    const isJipin =
+      prismatic || item.rarity === 'red' || item.rarity === 'orange' || Boolean(item.setId);
+
     const compareTarget =
       !isEquipped && equippedItem && equippedItem.uid !== item.uid ? equippedItem : null;
     const powerDiff = compareTarget ? item.powerScore - compareTarget.powerScore : null;
@@ -101,86 +120,120 @@ export const ItemTooltip: React.FC<ItemTooltipProps> = React.memo(
       ? WEAPON_ARCHETYPE_META[item.weaponArchetype]
       : null;
 
+    const prefixLabel = item.name.includes(ciyingTierName)
+      ? rarityCfg.label
+      : ciyingTierName;
+    const displayName = item.name.startsWith('【')
+      ? item.name
+      : item.name.includes(prefixLabel)
+        ? item.name
+        : `【${prefixLabel}】${item.name}`;
+
     return (
       <div
-        className={`relative w-[328px] overflow-hidden rounded-xl border bg-[linear-gradient(180deg,rgba(28,20,16,0.98)_0%,rgba(14,10,8,0.99)_100%)] text-left backdrop-blur-md ${
-          isDarkGold ? 'darkgold-glow' : ''
+        className={`relative w-[342px] overflow-hidden rounded-xl text-left backdrop-blur-md ${
+          prismatic
+            ? 'ciying-tooltip-prismatic'
+            : 'border bg-[linear-gradient(180deg,rgba(24,18,17,0.985)_0%,rgba(11,8,10,0.995)_100%)]'
         }`}
-        style={{
-          borderColor: isDarkGold ? '#e8a838' : `${rarityCfg.colorHex}c8`,
-          boxShadow: isDarkGold
+        style={
+          prismatic
             ? undefined
-            : `0 20px 48px rgba(0,0,0,0.88), 0 0 0 1px rgba(10,7,5,0.95), 0 0 22px ${rarityCfg.colorHex}2e, inset 0 1px 0 rgba(247,222,154,0.28), inset 0 -1px 0 rgba(0,0,0,0.8)`,
-        }}
+            : {
+                borderColor: `${rarityCfg.colorHex}d0`,
+                boxShadow: `0 20px 48px rgba(0,0,0,0.9), 0 0 0 1px rgba(8,6,7,0.96), 0 0 20px ${rarityCfg.colorHex}33, inset 0 1px 0 rgba(255,230,153,0.28)`,
+              }
+        }
       >
-        {/* Forged Corner Filigree */}
-        <GildedCornerOrnament size="sm" tone={getCornerTone(item.rarity)} />
+        <GildedCornerOrnament size="sm" tone={getCornerTone(item.rarity, prismatic)} />
 
-        {/* Molten top trim accent bar */}
+        {/* Top Prismatic / Tier Shimmer Accent Bar */}
         <div
-          className="h-[2px] w-full"
+          className="h-[2.5px] w-full"
           style={{
-            background: isDarkGold
-              ? 'linear-gradient(90deg, transparent 0%, #9a3412 18%, #fde047 50%, #9a3412 82%, transparent 100%)'
-              : `linear-gradient(90deg, transparent 0%, ${rarityCfg.colorHex}cc 50%, transparent 100%)`,
+            background: prismatic
+              ? 'linear-gradient(90deg, #ffe066 0%, #ff2e93 22%, #00f0ff 46%, #10f59a 70%, #a855f7 88%, #ffe066 100%)'
+              : `linear-gradient(90deg, transparent 0%, ${rarityCfg.colorHex}dd 50%, transparent 100%)`,
           }}
         />
 
-        {/* Top Rarity Header Plaque */}
+        {/* Header Plaque */}
         <div
-          className="relative flex items-start gap-2.5 border-b border-[#8c6630]/35 px-3 py-2"
+          className="relative flex items-start gap-2.5 border-b border-[#8c6630]/38 px-3 py-2.5"
           style={{
-            background: isDarkGold
-              ? 'radial-gradient(ellipse at 25% 15%, rgba(251,191,36,0.28) 0%, rgba(124,45,18,0.52) 48%, rgba(18,12,9,0.75) 100%)'
-              : `radial-gradient(ellipse at 18% 15%, ${rarityCfg.colorHex}2c 0%, rgba(22,16,13,0.68) 65%, rgba(14,10,8,0.85) 100%)`,
+            background: prismatic
+              ? 'radial-gradient(ellipse at 22% 15%, rgba(255,224,102,0.22) 0%, rgba(255,46,147,0.18) 42%, rgba(0,240,255,0.1) 72%, rgba(14,10,15,0.88) 100%)'
+              : `radial-gradient(ellipse at 18% 15%, ${rarityCfg.colorHex}2e 0%, rgba(20,15,14,0.75) 65%, rgba(12,9,10,0.9) 100%)`,
           }}
         >
-          {/* Jeweled Iron Icon Socket */}
+          {/* 1:1 Jeweled Icon Socket */}
           <div
-            className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border"
-            style={getRarityCardStyle(item.rarity)}
+            className={`relative flex h-13 w-13 shrink-0 items-center justify-center rounded-lg border ${
+              prismatic ? 'ciying-prismatic-socket' : ''
+            }`}
+            style={prismatic ? undefined : getRarityCardStyle(item.rarity)}
           >
             <I3RarityCornerFrame rarity={item.rarity} size="xs" />
-            <ItemIconSvg {...itemToIconProps(item)} className="relative z-10 h-10 w-10" />
+            <ItemIconSvg {...itemToIconProps(item)} className="relative z-10 h-11 w-11" />
           </div>
 
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
               <h4
-                className="gilded-title truncate text-[13.5px] leading-tight font-black tracking-wide"
-                style={{
-                  color: isDarkGold ? '#fde68a' : rarityCfg.colorHex,
-                  textShadow: isDarkGold
-                    ? '0 1px 3px rgba(0,0,0,0.95), 0 0 12px rgba(245,158,11,0.65)'
-                    : '0 1px 3px rgba(0,0,0,0.92)',
-                }}
+                className={`gilded-title truncate text-[13.5px] leading-tight font-black tracking-wide ${
+                  prismatic ? 'mir-prismatic-text' : ''
+                }`}
+                style={
+                  prismatic
+                    ? undefined
+                    : {
+                        color: rarityCfg.colorHex,
+                        textShadow: '0 1px 3px rgba(0,0,0,0.95)',
+                      }
+                }
               >
-                {item.name}
+                {displayName}
               </h4>
+
+              {isJipin && (
+                <span className="shrink-0 rounded border border-amber-300/75 bg-gradient-to-b from-amber-500/35 to-amber-950/90 px-1.5 py-[0.5px] text-[9.5px] font-black text-[#ffe680] shadow">
+                  ★极品
+                </span>
+              )}
+
               {isEquipped && (
-                <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-emerald-400/55 bg-emerald-950/80 px-1.5 py-[1px] text-[9.5px] font-extrabold text-emerald-300 shadow-[inset_0_1px_0_rgba(167,243,208,0.25)]">
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-emerald-400/60 bg-emerald-950/85 px-1.5 py-[0.5px] text-[9.5px] font-extrabold text-emerald-300">
                   <GildedIcon name="check" className="h-2.5 w-2.5" />
-                  <span>已装备</span>
+                  <span>当前穿戴</span>
                 </span>
               )}
             </div>
 
-            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-[#d6c5a6]">
+            {/* Subtitle: Mir Slot + Enhancement + Green Power Upgrade Badge */}
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-[#e5d4b7]">
+              <span className="font-bold text-[#f3dfc1]">
+                {MIR_SLOT_LABELS[item.slot]}
+                {slotEnhancement > 0 ? ` · 强化+${slotEnhancement}` : ''}
+              </span>
+
               <span
-                className="rounded border px-1.5 py-[1px] text-[9.5px] font-extrabold"
+                className="rounded border px-1.5 py-[0.5px] text-[9.5px] font-extrabold"
                 style={{
-                  color: isDarkGold ? '#fde68a' : rarityCfg.colorHex,
-                  borderColor: `${rarityCfg.colorHex}66`,
-                  backgroundColor: `${rarityCfg.colorHex}20`,
+                  color: prismatic ? '#ffe066' : rarityCfg.colorHex,
+                  borderColor: prismatic ? 'rgba(255,224,102,0.55)' : `${rarityCfg.colorHex}66`,
+                  backgroundColor: prismatic ? 'rgba(168,85,247,0.22)' : `${rarityCfg.colorHex}20`,
                 }}
               >
-                {rarityCfg.tierCode} {rarityCfg.label}
+                {ciyingTierName}
               </span>
-              <span className="text-[#cbb899]">{SLOT_LABELS[item.slot]}</span>
-              {weaponMeta && (
-                <span className="text-sky-300">· {weaponMeta.label}</span>
+
+              {zeroTwoCycling && (
+                <span className="rounded border border-cyan-300/65 bg-[linear-gradient(90deg,rgba(255,46,147,0.32),rgba(0,240,255,0.28))] px-1.5 py-[0.5px] text-[9px] font-black text-cyan-100">
+                  0.2s十彩变色
+                </span>
               )}
-              <span className="gilded-num ml-auto font-mono text-[10px] font-bold text-[#a69276]">
+
+              <span className="gilded-num ml-auto font-mono text-[10px] font-bold text-[#a89477]">
                 Lv.{item.itemLevel}
               </span>
             </div>
@@ -189,13 +242,13 @@ export const ItemTooltip: React.FC<ItemTooltipProps> = React.memo(
 
         {/* Body */}
         <div className="space-y-1.5 px-3 py-2 text-[11.5px]">
-          {/* Forged Power Score & Delta Bar */}
-          <div className="gilded-inset flex items-center justify-between rounded-lg px-2.5 py-1">
+          {/* Million-Scale Power Score & Comparison Delta Plaque */}
+          <div className="gilded-inset flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5">
             <div className="flex items-center gap-1.5">
-              <GildedIcon name="dps" className="h-3.5 w-3.5" glow={isDarkGold} />
-              <span className="text-[10.5px] font-semibold text-[#a69276]">综合战力</span>
-              <span className="gilded-num font-mono text-[13px] font-black text-[#f7de9a]">
-                {formatCompactNumber(item.powerScore)}
+              <GildedIcon name="dps" className="h-3.5 w-3.5" glow={prismatic} />
+              <span className="text-[10.5px] font-bold text-[#b8a384]">装备战力</span>
+              <span className="gilded-num font-mono text-[13px] font-black text-[#ffe699]">
+                {formatMirWan(item.powerScore, 1)}
               </span>
             </div>
 
@@ -203,20 +256,20 @@ export const ItemTooltip: React.FC<ItemTooltipProps> = React.memo(
               <span
                 className={`gilded-num inline-flex items-center gap-1 rounded border px-1.5 py-[1px] font-mono text-[10.5px] font-black ${
                   powerDiff > 0
-                    ? 'border-emerald-400/45 bg-emerald-950/75 text-emerald-300'
-                    : 'border-rose-400/45 bg-rose-950/75 text-rose-300'
+                    ? 'border-emerald-400/55 bg-emerald-950/85 text-emerald-300'
+                    : 'border-rose-400/55 bg-rose-950/85 text-rose-300'
                 }`}
               >
                 <TrendArrow up={powerDiff > 0} className="h-2.5 w-2.5" />
                 <span>
                   {powerDiff > 0 ? '+' : '-'}
-                  {formatCompactNumber(Math.abs(powerDiff))}
+                  {formatMirWan(Math.abs(powerDiff), 1)} 战力
                 </span>
               </span>
             ) : !isEquipped && !compareTarget ? (
-              <span className="inline-flex items-center gap-1 rounded border border-emerald-400/45 bg-emerald-950/75 px-1.5 py-[1px] text-[10px] font-extrabold text-emerald-300">
+              <span className="inline-flex items-center gap-1 rounded border border-emerald-400/55 bg-emerald-950/85 px-1.5 py-[1px] text-[10px] font-black text-emerald-300">
                 <TrendArrow up className="h-2.5 w-2.5" />
-                <span>空槽提升</span>
+                <span>+{formatMirWan(item.powerScore, 1)} 战力</span>
               </span>
             ) : null}
           </div>
@@ -225,58 +278,53 @@ export const ItemTooltip: React.FC<ItemTooltipProps> = React.memo(
           <div className="space-y-0.5 leading-snug">
             {item.baseAttack > 0 && (
               <div className="flex items-center justify-between">
-                <span className="text-[#a69276]">基础攻击</span>
-                <span className="gilded-num font-mono font-bold text-[#f5ead4]">
-                  +{Math.round(item.baseAttack)}
+                <span className="text-[#b5a082]">基础攻击</span>
+                <span className="gilded-num font-mono font-bold text-[#fff1d6]">
+                  +{formatMirExact(item.baseAttack)}
                   {renderDelta(item.baseAttack, compareTarget?.baseAttack)}
                 </span>
               </div>
             )}
             {item.baseDefense > 0 && (
               <div className="flex items-center justify-between">
-                <span className="text-[#a69276]">基础防御</span>
-                <span className="gilded-num font-mono font-bold text-[#f5ead4]">
-                  +{Math.round(item.baseDefense)}
+                <span className="text-[#b5a082]">基础防御</span>
+                <span className="gilded-num font-mono font-bold text-[#fff1d6]">
+                  +{formatMirExact(item.baseDefense)}
                   {renderDelta(item.baseDefense, compareTarget?.baseDefense)}
                 </span>
               </div>
             )}
             {item.baseHp > 0 && (
               <div className="flex items-center justify-between">
-                <span className="text-[#a69276]">基础生命</span>
-                <span className="gilded-num font-mono font-bold text-[#f5ead4]">
-                  +{Math.round(item.baseHp)}
+                <span className="text-[#b5a082]">基础生命</span>
+                <span className="gilded-num font-mono font-bold text-[#fff1d6]">
+                  +{formatMirExact(item.baseHp)}
                   {renderDelta(item.baseHp, compareTarget?.baseHp)}
                 </span>
               </div>
             )}
             {item.attackSpeed !== undefined && (
               <div className="flex items-center justify-between">
-                <span className="text-[#a69276]">攻击速度</span>
-                <span className="gilded-num font-mono font-semibold text-sky-200">
-                  {item.attackSpeed.toFixed(2)} 次/秒
-                  {renderDelta(item.attackSpeed, compareTarget?.attackSpeed)}
+                <span className="text-[#b5a082]">出刀攻速</span>
+                <span className="gilded-num font-mono font-semibold text-cyan-200">
+                  {item.attackSpeed.toFixed(2)} 刀/秒
+                  {renderDelta(item.attackSpeed, compareTarget?.attackSpeed, 'float')}
                 </span>
               </div>
             )}
-            {item.attackRange !== undefined && (
+            {weaponMeta && (
               <div className="flex items-center justify-between">
-                <span className="text-[#a69276]">攻击射程</span>
-                <span className="gilded-num font-mono text-[#e8dcc2]">
-                  {Math.round(item.attackRange)}
-                  {weaponMeta && (
-                    <span className="ml-1.5 text-[10px] font-bold text-[#e6be6c]">
-                      [Q: {weaponMeta.skillName}]
-                    </span>
-                  )}
+                <span className="text-[#b5a082]">神兵流派</span>
+                <span className="text-[10.5px] font-bold text-[#f5d07a]">
+                  {weaponMeta.label} · [Q: {weaponMeta.skillName}]
                 </span>
               </div>
             )}
             {slotEnhancement > 0 && (
-              <div className="mt-0.5 flex items-center justify-between rounded-md border border-[#d6a954]/35 bg-[#2a1d11]/70 px-2 py-0.5 text-[10.5px] text-[#f7de9a]">
+              <div className="mt-0.5 flex items-center justify-between rounded-md border border-[#dca94c]/40 bg-[#2a1d11]/75 px-2 py-0.5 text-[10.5px] text-[#ffe699]">
                 <span className="inline-flex items-center gap-1 font-bold">
                   <GildedIcon name="blacksmith" className="h-3 w-3" />
-                  <span>槽位无损强化继承</span>
+                  <span>皇冠槽位无损强化继承</span>
                 </span>
                 <span className="gilded-num font-mono font-black text-amber-300">
                   +{slotEnhancement} (+{slotEnhancement * 8}%)
@@ -285,24 +333,23 @@ export const ItemTooltip: React.FC<ItemTooltipProps> = React.memo(
             )}
           </div>
 
-          {/* Engraved Divider before Affixes */}
           {(statAffixes.length > 0 || triggerAffixes.length > 0) && (
             <GildedDivider
               className="my-1"
-              tone={item.rarity === 'red' ? 'crimson' : 'gold'}
+              tone={prismatic ? 'prismatic' : item.rarity === 'red' ? 'crimson' : 'gold'}
             />
           )}
 
-          {/* Standard Stat Affixes */}
+          {/* Rolled Stat Affixes */}
           {statAffixes.length > 0 && (
             <div className="space-y-0.5">
               {statAffixes.map((affix) => (
                 <div
                   key={affix.id}
-                  className="flex items-center gap-1.5 text-[10.5px] leading-snug font-medium text-sky-200"
+                  className="flex items-center gap-1.5 text-[10.5px] leading-snug font-semibold text-[#e2f2ff]"
                 >
                   <span
-                    className="h-1.5 w-1.5 shrink-0 rotate-45 border border-sky-200/80 bg-sky-400/90 shadow-[0_0_5px_rgba(56,189,248,0.65)]"
+                    className="h-1.5 w-1.5 shrink-0 rotate-45 border border-cyan-200/85 bg-cyan-400"
                     aria-hidden="true"
                   />
                   <span>{affix.label}</span>
@@ -311,7 +358,7 @@ export const ItemTooltip: React.FC<ItemTooltipProps> = React.memo(
             </div>
           )}
 
-          {/* Highlighted Visual Trigger Mechanism Affixes */}
+          {/* Highlighted Ciying Visual Trigger Affixes (Mockup Cyan/Gold Bracket Style) */}
           {triggerAffixes.length > 0 && (
             <div className="space-y-1 pt-0.5">
               {triggerAffixes.map((affix) => {
@@ -321,21 +368,21 @@ export const ItemTooltip: React.FC<ItemTooltipProps> = React.memo(
                 return (
                   <div
                     key={affix.id}
-                    className="rounded-lg border border-[#d6a954]/50 bg-[linear-gradient(135deg,rgba(124,45,18,0.36)_0%,rgba(28,18,14,0.92)_68%,rgba(146,64,14,0.22)_100%)] px-2 py-1 shadow-[inset_0_1px_0_rgba(254,240,138,0.22)]"
+                    className="rounded-lg border border-cyan-400/45 bg-[linear-gradient(135deg,rgba(8,56,78,0.52)_0%,rgba(20,14,22,0.92)_68%,rgba(126,34,92,0.28)_100%)] px-2 py-1 shadow-[inset_0_1px_0_rgba(165,243,252,0.22)]"
                   >
-                    <div className="flex items-center justify-between gap-1 text-[10.5px] leading-tight font-extrabold text-[#f7de9a]">
+                    <div className="flex items-center justify-between gap-1 text-[10.5px] leading-tight font-black text-[#5ef2ff]">
                       <span className="inline-flex items-center gap-1">
                         <GildedIcon name="sparkles" className="h-3 w-3" glow />
-                        <span>特效词条 · {affix.label}</span>
+                        <span>[{affix.label}]</span>
                       </span>
                       {affix.procChance !== undefined && affix.procChance < 1 && (
-                        <span className="gilded-num rounded border border-amber-400/45 bg-amber-950/80 px-1.5 py-[1px] font-mono text-[9.5px] font-black text-amber-200">
-                          {Math.round(affix.procChance * 100)}%
+                        <span className="gilded-num rounded border border-cyan-300/45 bg-cyan-950/80 px-1.5 py-[0.5px] font-mono text-[9.5px] font-black text-cyan-200">
+                          触发 {Math.round(affix.procChance * 100)}%
                         </span>
                       )}
                     </div>
                     {desc && (
-                      <p className="mt-0.5 text-[10px] leading-snug text-[#f2dfc0]/90">
+                      <p className="mt-0.5 text-[10px] leading-snug text-[#d8f6ff]/92">
                         {desc}
                       </p>
                     )}
@@ -345,30 +392,32 @@ export const ItemTooltip: React.FC<ItemTooltipProps> = React.memo(
             </div>
           )}
 
-          {/* Dark Gold Epic Set Section */}
+          {/* Ultimate Ciying Set Progression Section */}
           {setMeta && setTierLines && (
             <>
-              <GildedDivider className="my-1" tone="crimson" />
-              <div className="rounded-lg border border-amber-500/55 bg-[linear-gradient(180deg,rgba(92,34,14,0.52)_0%,rgba(18,12,9,0.94)_100%)] px-2.5 py-1.5 shadow-[inset_0_1px_0_rgba(254,240,138,0.28)]">
-                <div className="flex items-center justify-between text-[11px] leading-tight font-black text-[#fde68a]">
+              <GildedDivider className="my-1" tone={prismatic ? 'prismatic' : 'crimson'} />
+              <div className="rounded-lg border border-amber-400/55 bg-[linear-gradient(180deg,rgba(78,24,42,0.48)_0%,rgba(16,11,14,0.95)_100%)] px-2.5 py-1.5 shadow-[inset_0_1px_0_rgba(255,232,163,0.28)]">
+                <div className="flex items-center justify-between text-[11px] leading-tight font-black text-[#ffe680]">
                   <span className="inline-flex items-center gap-1.5">
                     <GildedIcon name="crown" className="h-3.5 w-3.5" glow />
                     <span className="gilded-title">{setMeta.name}</span>
                   </span>
-                  <span className="gilded-num rounded border border-amber-400/45 bg-amber-950/80 px-1.5 py-[1px] font-mono text-[9.5px] text-amber-200">
+                  <span className="gilded-num rounded border border-amber-300/50 bg-amber-950/85 px-1.5 py-[1px] font-mono text-[9.5px] text-amber-200">
                     {setCount}/{setMeta.maxPieces}
                   </span>
                 </div>
-                <div className="mt-0.5 inline-flex items-center gap-1 text-[10px] leading-tight font-bold text-orange-200/90">
+                <div className="mt-0.5 inline-flex items-center gap-1 text-[10px] leading-tight font-extrabold text-[#ff9ed2]">
                   <GildedIcon name="awakening" className="h-3 w-3" />
-                  <span>觉醒大招：{setMeta.awakeningName}</span>
+                  <span>
+                    ({setMeta.maxPieces}/{setMeta.maxPieces}) 合击觉醒：{setMeta.awakeningName}
+                  </span>
                 </div>
                 <div className="mt-1 space-y-0.5">
                   {setTierLines.map((tier) => (
                     <div
                       key={tier.pieces}
                       className={`flex items-start gap-1 text-[10px] leading-[1.3] ${
-                        tier.unlocked ? 'font-semibold text-[#fbe4b5]' : 'text-[#87745d]'
+                        tier.unlocked ? 'font-bold text-[#fef0c7]' : 'text-[#877560]'
                       }`}
                     >
                       <span className="gilded-num mt-[1px] inline-flex shrink-0 items-center gap-0.5 font-mono">
@@ -390,20 +439,20 @@ export const ItemTooltip: React.FC<ItemTooltipProps> = React.memo(
             </>
           )}
 
-          {/* Engraved Value & Action Footer */}
-          <div className="flex items-center justify-between border-t border-[#8c6630]/35 pt-1 text-[10px] text-[#a69276]">
+          {/* Footer: Salvage Ingot & Black-Iron Essence Yield */}
+          <div className="flex items-center justify-between border-t border-[#8c6630]/35 pt-1 text-[10px] text-[#a89478]">
             <div className="flex items-center gap-2.5">
-              <span className="gilded-num inline-flex items-center gap-1 font-mono font-bold text-[#f5d589]">
+              <span className="gilded-num inline-flex items-center gap-1 font-mono font-bold text-[#ffe082]">
                 <GildedIcon name="coin" className="h-3 w-3" />
-                <span>{item.sellValue}</span>
+                <span>回收 {formatMirWan(item.sellValue, 1)}元宝</span>
               </span>
               <span className="gilded-num inline-flex items-center gap-1 font-mono font-bold text-purple-300">
                 <GildedIcon name="dust" className="h-3 w-3" />
-                <span>+{item.dustValue}</span>
+                <span>+{formatMirWan(item.dustValue, 1)}精粹</span>
               </span>
             </div>
             {hintText && (
-              <span className="font-semibold text-[#e6be6c]">{hintText}</span>
+              <span className="font-bold text-[#f3ca74]">{hintText}</span>
             )}
           </div>
         </div>

@@ -1,6 +1,6 @@
 /**
- * Core domain types for 《龙窟光刃：跨界打宝录》.
- * Covers Phase 1 MVP immediately while staying cleanly extensible for Phases 2 & 3.
+ * Core domain types for 《十彩刺影：开天辟地》— 2.0第三季超变高爆打金传奇.
+ * Preserves 100% of persisted union keys & SaveData structure for seamless save compatibility.
  */
 
 export interface Vec2 {
@@ -147,6 +147,10 @@ export interface ItemVisualSpec {
   floatingOffhand?: boolean;
   /** True for wings/capes with animated flapping/sway */
   animatedWings?: boolean;
+  /** True for 开天辟地 0.2s ten-color cycling gear */
+  prismatic?: boolean;
+  /** Authentic sf05 2.0第三季 Ciying gear ladder tier name (e.g. '开天辟地', '黄金耀阳') */
+  ciyingTierName?: string;
 }
 
 /** Single stat or visual-trigger affix rolled onto an ItemInstance */
@@ -506,6 +510,10 @@ export interface UiSnapshot {
   playerHp: number;
   playerMaxHp: number;
   playerShield: number;
+  playerPos: Vec2;
+  mapCoordText: string;
+  combatPower: number;
+  heroTitle: string;
   playerStats: PlayerStats;
   gold: number;
   dust: number;

@@ -20,11 +20,12 @@ import type {
 } from '../types';
 import { pickRandom, randRange, weightedPick } from '../utils/math';
 import {
+  computeHyperMirItemBaseStats,
   findItemTemplate,
   pickItemTemplate,
   type ItemTemplate,
 } from './ItemTemplates';
-import { computePowerScore } from './StatsCalculator';
+import { HYPER_MIR_STAT_SCALE, computePowerScore } from './StatsCalculator';
 
 export { computePowerScore };
 
@@ -53,8 +54,8 @@ export const STAT_AFFIX_TEMPLATES: readonly StatAffixTemplate[] = [
     key: 'atkFlat',
     labelPrefix: '攻击力',
     isPercent: false,
-    minVal: 6,
-    maxVal: 14,
+    minVal: 6 * HYPER_MIR_STAT_SCALE,
+    maxVal: 14 * HYPER_MIR_STAT_SCALE,
     scalesWithLevel: true,
     preferredSlots: ['weapon', 'ring', 'necklace', 'offhand'],
   },
@@ -71,8 +72,8 @@ export const STAT_AFFIX_TEMPLATES: readonly StatAffixTemplate[] = [
     key: 'maxHp',
     labelPrefix: '最大生命',
     isPercent: false,
-    minVal: 45,
-    maxVal: 95,
+    minVal: 45 * HYPER_MIR_STAT_SCALE,
+    maxVal: 95 * HYPER_MIR_STAT_SCALE,
     scalesWithLevel: true,
     preferredSlots: ['armor', 'helmet', 'offhand', 'boots', 'wings'],
   },
@@ -80,8 +81,8 @@ export const STAT_AFFIX_TEMPLATES: readonly StatAffixTemplate[] = [
     key: 'armor',
     labelPrefix: '护甲防御',
     isPercent: false,
-    minVal: 7,
-    maxVal: 16,
+    minVal: 7 * HYPER_MIR_STAT_SCALE,
+    maxVal: 16 * HYPER_MIR_STAT_SCALE,
     scalesWithLevel: true,
     preferredSlots: ['armor', 'offhand', 'helmet', 'boots'],
   },
@@ -123,7 +124,7 @@ export const STAT_AFFIX_TEMPLATES: readonly StatAffixTemplate[] = [
   },
   {
     key: 'lifesteal',
-    labelPrefix: '攻击吸血',
+    labelPrefix: '虹魔吸血',
     isPercent: true,
     minVal: 0.025,
     maxVal: 0.055,
@@ -134,14 +135,14 @@ export const STAT_AFFIX_TEMPLATES: readonly StatAffixTemplate[] = [
     key: 'killHeal',
     labelPrefix: '击杀回血',
     isPercent: false,
-    minVal: 18,
-    maxVal: 42,
+    minVal: 18 * HYPER_MIR_STAT_SCALE,
+    maxVal: 42 * HYPER_MIR_STAT_SCALE,
     scalesWithLevel: true,
     preferredSlots: ['armor', 'helmet', 'offhand', 'boots'],
   },
   {
     key: 'goldFind',
-    labelPrefix: '金币获取',
+    labelPrefix: '元宝回收加成',
     isPercent: true,
     minVal: 0.1,
     maxVal: 0.26,
@@ -150,7 +151,7 @@ export const STAT_AFFIX_TEMPLATES: readonly StatAffixTemplate[] = [
   },
   {
     key: 'magicFind',
-    labelPrefix: '装备爆率',
+    labelPrefix: '百倍爆率加成',
     isPercent: true,
     minVal: 0.08,
     maxVal: 0.2,
@@ -188,12 +189,12 @@ export interface TriggerAffixTemplate {
   preferredSlots: readonly EquipSlot[];
 }
 
-/** All 10 visible visual-trigger affixes matching DESIGN.md Section 5.2 */
+/** All 10 authentic Ten-Color Ciying 2.0 Season 3 visible trigger affixes */
 export const TRIGGER_AFFIX_TEMPLATES: readonly TriggerAffixTemplate[] = [
   {
     effectId: 'sword_wave',
-    label: '剑气纵横',
-    description: '每第 3 次攻击发射一道贯穿全屏的月牙能量波（光剑呈现激光斩波）',
+    label: '半月刺影剑气',
+    description: '每第 3 次挥砍迸发半月十彩刺影剑气，横扫贯穿全屏怪群',
     procChance: 1.0,
     cooldownSec: 0.2,
     minMagnitude: 1.25,
@@ -202,8 +203,8 @@ export const TRIGGER_AFFIX_TEMPLATES: readonly TriggerAffixTemplate[] = [
   },
   {
     effectId: 'chain_lightning',
-    label: '连锁天雷',
-    description: '攻击有 25% 概率召唤闪电在最多 5 名敌人间弹射',
+    label: '紫霞疾光雷电',
+    description: '攻击有 25% 概率引动紫霞疾光狂雷，在最多 5 名敌人间连锁麻痹弹射',
     procChance: 0.25,
     cooldownSec: 0.25,
     minMagnitude: 1.05,
@@ -212,8 +213,8 @@ export const TRIGGER_AFFIX_TEMPLATES: readonly TriggerAffixTemplate[] = [
   },
   {
     effectId: 'meteor',
-    label: '烈焰陨石',
-    description: '暴击时在敌人头顶砸下一颗火焰陨石，造成范围灼烧爆炸',
+    label: '耀阳流星火雨',
+    description: '暴击时召唤黄金耀阳流星火雨轰击敌群，造成巨额范围灼烧爆伤',
     procChance: 1.0,
     cooldownSec: 0.55,
     minMagnitude: 1.45,
@@ -222,8 +223,8 @@ export const TRIGGER_AFFIX_TEMPLATES: readonly TriggerAffixTemplate[] = [
   },
   {
     effectId: 'frost_nova',
-    label: '冰霜新星',
-    description: '受击或击杀时向外扩散冰环，冻结周围小怪并碎冰爆伤',
+    label: '寒冰咆哮冰环',
+    description: '受击或击杀时爆发寒冰刺影冰咆哮，冻结周围怪物并触发碎冰切割',
     procChance: 0.45,
     cooldownSec: 0.8,
     minMagnitude: 1.15,
@@ -232,8 +233,8 @@ export const TRIGGER_AFFIX_TEMPLATES: readonly TriggerAffixTemplate[] = [
   },
   {
     effectId: 'orbit_swords',
-    label: '浮游光剑',
-    description: '身边自动生成 2~4 把发光小剑环绕旋转，触碰敌人自动切割',
+    label: '十彩护体飞剑',
+    description: '周身常驻 2~4 把十彩刺影护体飞剑高速旋转，近身怪物自动绞杀',
     procChance: 1.0,
     cooldownSec: 0,
     minMagnitude: 2,
@@ -242,8 +243,8 @@ export const TRIGGER_AFFIX_TEMPLATES: readonly TriggerAffixTemplate[] = [
   },
   {
     effectId: 'blood_giant_blade',
-    label: '血怒巨刃',
-    description: '击杀敌人叠加层数，武器视觉尺寸实时变大最高 +45% 并扩大攻击范围',
+    label: '开天嗜血巨刃',
+    description: '击杀怪物叠加开天魔威，神兵刀身实时暴涨最高 +45% 并扩大斩击范围',
     procChance: 1.0,
     cooldownSec: 0,
     minMagnitude: 1.0,
@@ -252,8 +253,8 @@ export const TRIGGER_AFFIX_TEMPLATES: readonly TriggerAffixTemplate[] = [
   },
   {
     effectId: 'afterimage',
-    label: '残影连击',
-    description: '普攻有 30% 概率触发金色残影额外再砍一刀',
+    label: '刺影幻影连斩',
+    description: '普攻有 30% 概率化出十彩刺影分身残影，瞬息追加致命连斩',
     procChance: 0.3,
     cooldownSec: 0.22,
     minMagnitude: 0.65,
@@ -262,8 +263,8 @@ export const TRIGGER_AFFIX_TEMPLATES: readonly TriggerAffixTemplate[] = [
   },
   {
     effectId: 'chain_explode',
-    label: '连环爆裂',
-    description: '被击杀的怪物原地爆炸，对周围造成其最大生命 35% 的范围伤害',
+    label: '绿毒爆裂火墙',
+    description: '被击杀的怪物触发绿毒尸爆火墙，对周围造成其最大生命 35% 的爆裂伤害',
     procChance: 1.0,
     cooldownSec: 0,
     minMagnitude: 0.32,
@@ -272,8 +273,8 @@ export const TRIGGER_AFFIX_TEMPLATES: readonly TriggerAffixTemplate[] = [
   },
   {
     effectId: 'greed_hand',
-    label: '贪婪之手',
-    description: '击杀怪物有概率爆出双倍金币喷泉，且提升暗金装备掉率',
+    label: '百倍元宝打金手',
+    description: '击杀怪物高概率喷发双倍元宝泉，并大幅提升耀阳与开天十彩爆率',
     procChance: 0.42,
     cooldownSec: 0,
     minMagnitude: 1.0,
@@ -282,8 +283,8 @@ export const TRIGGER_AFFIX_TEMPLATES: readonly TriggerAffixTemplate[] = [
   },
   {
     effectId: 'lifesteal',
-    label: '狂战吸血',
-    description: '每次攻击回复造成伤害的 6%~12% 生命值，站撸割草不掉血',
+    label: '虹魔刀刀吸血',
+    description: '刀刀吸取造成伤害的 6%~12% 生命值，无视群怪站撸打宝永不掉血',
     procChance: 1.0,
     cooldownSec: 0,
     minMagnitude: 0.06,
@@ -308,7 +309,6 @@ export function rollRarity(
     (tier) => {
       const rank = RARITY_RANK[tier];
       const baseW = RARITY_CONFIG[tier].baseDropWeight;
-      // Higher tiers scale steeper with Magic Find & Difficulty so farming feels electric!
       let boost = 1;
       if (rank === 3) boost = Math.pow(luckFactor, 0.7);
       else if (rank === 4) boost = Math.pow(luckFactor, 1.05);
@@ -437,15 +437,33 @@ function rollTriggerAffixes(
   return result;
 }
 
-const RARITY_NAME_PREFIXES: Readonly<Record<RarityTier, readonly string[]>> = {
+const RARITY_QUALITY_PREFIXES: Readonly<Record<RarityTier, readonly string[]>> = {
   white: [''],
-  green: ['精炼', '锋锐', '强化'],
-  blue: ['符文', '魔导', '秘银'],
-  purple: ['星辉', '秘宝', '辉耀'],
-  orange: ['传说·', '神铸·', '炽光·'],
-  red: ['神话·', '灭世·', '不朽·'],
+  green: ['精炼·', '强化·', '极锋·'],
+  blue: ['精品·', '极品·', '无暇·'],
+  purple: ['极品·', '神威·', '魔魂·'],
+  orange: ['圣战·', '無雙·', '神铸·'],
+  red: ['至尊·', '皇冠·', '主宰·'],
   darkgold: [''],
 };
+
+function formatCiyingItemName(template: ItemTemplate, rarity: RarityTier): string {
+  if (template.setId || RARITY_RANK[rarity] === 0 || rarity === 'darkgold') {
+    return template.name;
+  }
+  if (template.name.includes('·')) {
+    return template.name;
+  }
+  const candidates = RARITY_QUALITY_PREFIXES[rarity].filter((p) => {
+    const stem = p.replace('·', '');
+    return !stem || !template.name.includes(stem);
+  });
+  if (candidates.length === 0) {
+    return template.name;
+  }
+  const prefix = pickRandom(candidates);
+  return prefix ? `${prefix}${template.name}` : template.name;
+}
 
 function resolveFootprintForRarity(
   slot: EquipSlot,
@@ -501,8 +519,8 @@ export interface GenerateItemOptions {
 }
 
 /**
- * Generates a full ItemInstance with rolled stats, stat affixes, visual trigger affixes,
- * rarity-scaled Paper Doll glow/footprints/auras, and deterministic powerScore.
+ * Generates a full Hyper-Mir ItemInstance with Million-Scale stats, stat affixes,
+ * Ten-Color Ciying trigger affixes, Paper Doll glow/prismatic tags, and deterministic powerScore.
  */
 export function generateItem(opts: GenerateItemOptions): ItemInstance {
   const itemLevel = Math.max(1, Math.round(opts.itemLevel));
@@ -522,7 +540,6 @@ export function generateItem(opts: GenerateItemOptions): ItemInstance {
         setId: opts.setId,
       });
   } else {
-    // Slightly weight weapon & visible slots higher so drops feel super impactful on Paper Doll
     const slot: EquipSlot =
       opts.slot ??
       weightedPick([
@@ -545,29 +562,13 @@ export function generateItem(opts: GenerateItemOptions): ItemInstance {
 
   const slot = template.slot;
   const rCfg = RARITY_CONFIG[rarity];
-  const lvlMult = 1 + (itemLevel - 1) * 0.14;
   const variance = randRange(0.92, 1.1);
 
-  const baseAttack = Math.round(
-    (slot === 'weapon' ? 28 : 8) *
-      template.atkScale *
-      lvlMult *
-      rCfg.statMultiplier *
-      variance,
-  );
-  const baseDefense = Math.round(
-    (slot === 'weapon' ? 0 : 12) *
-      template.defScale *
-      lvlMult *
-      rCfg.statMultiplier *
-      variance,
-  );
-  const baseHp = Math.round(
-    (slot === 'weapon' ? 0 : 62) *
-      template.hpScale *
-      lvlMult *
-      rCfg.statMultiplier *
-      variance,
+  const { baseAttack, baseDefense, baseHp, sellValue } = computeHyperMirItemBaseStats(
+    template,
+    itemLevel,
+    rarity,
+    variance,
   );
 
   const statAffixes = rollStatAffixes(slot, rarity, itemLevel, rCfg.statAffixCount);
@@ -582,13 +583,7 @@ export function generateItem(opts: GenerateItemOptions): ItemInstance {
     ? WEAPON_ARCHETYPE_META[template.weaponArchetype]
     : undefined;
 
-  const prefix =
-    template.setId || RARITY_RANK[rarity] === 0
-      ? ''
-      : pickRandom(RARITY_NAME_PREFIXES[rarity]);
-  const displayName =
-    prefix && !template.name.startsWith(prefix) ? `${prefix}${template.name}` : template.name;
-
+  const displayName = formatCiyingItemName(template, rarity);
   const glowIntensity = Math.max(template.visual.glowIntensity, rCfg.paperDollGlow);
   const eyeGlowColor =
     slot === 'helmet' && RARITY_RANK[rarity] >= RARITY_RANK.purple
@@ -619,6 +614,7 @@ export function generateItem(opts: GenerateItemOptions): ItemInstance {
     affixes: [...statAffixes, ...triggerAffixes],
     visual: {
       ...template.visual,
+      ciyingTierName: template.visual.ciyingTierName ?? rCfg.label,
       glowColor:
         template.visual.glowIntensity > 0.2
           ? template.visual.glowColor
@@ -632,7 +628,7 @@ export function generateItem(opts: GenerateItemOptions): ItemInstance {
       footprintType: resolveFootprintForRarity(slot, rarity, template),
       auraType: resolveAuraForRarity(slot, rarity, template),
     },
-    sellValue: Math.round(18 * itemLevel * rCfg.statMultiplier),
+    sellValue,
     dustValue: Math.max(1, Math.round((RARITY_RANK[rarity] + 1) * 3.5)),
     powerScore: 1,
   };

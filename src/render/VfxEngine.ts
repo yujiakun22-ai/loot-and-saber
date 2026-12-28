@@ -17,6 +17,7 @@ import { clamp, DEG_TO_RAD, easeOutBack, easeOutCubic, randRange, TWO_PI } from 
 import type { VfxBudget } from '../utils/perf';
 import { ObjectPool } from '../utils/pool';
 import type { GlowTextureAtlas } from './GlowTextures';
+import { sampleCiyingTenColor } from './world/LootPillarPool';
 
 export type ProjectileVisualStyle = 'wave' | 'fireball' | 'sword' | 'arrow' | 'orb';
 
@@ -69,6 +70,10 @@ interface PooledSlash {
   ribbon: Graphics;
   outerBloomA: Sprite;
   outerBloomB: Sprite;
+  chromaOuterA: Sprite;
+  chromaInnerA: Sprite;
+  chromaOuterB: Sprite;
+  chromaInnerB: Sprite;
   bloomA: Sprite;
   bloomB: Sprite;
   tipFlareA: Sprite;
@@ -82,6 +87,8 @@ interface PooledSlash {
   spinSpeed: number;
   startScale: number;
   endScale: number;
+  isPrismatic: boolean;
+  chromaSeed: number;
 }
 
 interface PooledLightning {
@@ -197,27 +204,156 @@ const MAX_SKY_SWORDS = 28;
 const MAX_ORBIT_SWORD_NODES = 16;
 const LIGHTNING_PTS_SCRATCH: number[] = [];
 
-// Pre-allocated style descriptors for crisp gilded damage popups (zero GC on style swap)
-const DAMAGE_STROKE_MEGA = { color: 0x260605, width: 4.5, join: 'round' as const };
-const DAMAGE_STROKE_CRIT = { color: 0x160a04, width: 4.0, join: 'round' as const };
-const DAMAGE_STROKE_NORMAL = { color: 0x090b12, width: 3.4, join: 'round' as const };
-const DAMAGE_SHADOW_MEGA = { color: 0x140404, alpha: 0.9, distance: 2.2, angle: Math.PI * 0.5, blur: 0 };
-const DAMAGE_SHADOW_CRIT = { color: 0x0d0704, alpha: 0.85, distance: 1.8, angle: Math.PI * 0.5, blur: 0 };
-const DAMAGE_SHADOW_NORMAL = { color: 0x05070c, alpha: 0.75, distance: 1.4, angle: Math.PI * 0.5, blur: 0 };
+// Pre-allocated style descriptors for Hyper-Mir million-scale crit popups (zero GC per-frame!)
+const DAMAGE_STROKE_MEGA = { color: 0x9d174d, width: 5.2, join: 'round' as const };
+const DAMAGE_STROKE_CRIT = { color: 0x451a03, width: 4.5, join: 'round' as const };
+const DAMAGE_STROKE_NORMAL = { color: 0x08090f, width: 3.5, join: 'round' as const };
+const DAMAGE_SHADOW_MEGA = {
+  color: 0x180210,
+  alpha: 0.94,
+  distance: 2.5,
+  angle: Math.PI * 0.5,
+  blur: 0,
+};
+const DAMAGE_SHADOW_CRIT = {
+  color: 0x0f0703,
+  alpha: 0.88,
+  distance: 2.0,
+  angle: Math.PI * 0.5,
+  blur: 0,
+};
+const DAMAGE_SHADOW_NORMAL = {
+  color: 0x05070c,
+  alpha: 0.78,
+  distance: 1.4,
+  angle: Math.PI * 0.5,
+  blur: 0,
+};
+
+/** Fast integer comma formatter for 1,000 .. 999,999 (zero RegExp / Intl allocation!) */
+function formatUnderMillionCommas(absInt: number): string {
+  if (absInt < 1000) return `${absInt}`;
+  const thousands = Math.floor(absInt / 1000);
+  const rem = absInt - thousands * 1000;
+  const remStr = rem < 10 ? `00${rem}` : rem < 100 ? `0${rem}` : `${rem}`;
+  return `${thousands},${remStr}`;
+}
+
+/**
+ * Formats floating combat popups into Hyper-Mir Million-Scale Punch typography:
+ * - `< 100,000`: crisp comma-formatted e.g. `48,600` / `96,800!`
+ * - `100,000 .. 999,999`: glossy bold e.g. `688,500!` / `999,888!!`
+ * - `>= 1,000,000`: punchy compact Hyper-Mir notation e.g. `2.68M!` / `8.88M!!`
+ * Preserves non-numeric status callouts (e.g. `'光荣重整!'`, `'麻痹!'`) untouched.
+ */
+function formatHyperMirDamageText(rawText: string, kind: DamageNumberKind): string {
+  if (!rawText || kind === 'status') return rawText;
+
+  let idx = 0;
+  const len = rawText.length;
+  let sign = '';
+  const c0 = rawText.charCodeAt(0);
+  if (c0 === 43) {
+    // '+'
+    sign = '+';
+    idx = 1;
+  } else if (c0 === 45) {
+    // '-'
+    sign = '-';
+    idx = 1;
+  }
+
+  if (idx >= len) return rawText;
+  const firstDigit = rawText.charCodeAt(idx);
+  if (firstDigit < 48 || firstDigit > 57) {
+    // Non-numeric label (e.g. '光荣重整!')
+    return rawText;
+  }
+
+  // Strip trailing '!'s
+  let end = len;
+  let bangCount = 0;
+  while (end > idx && rawText.charCodeAt(end - 1) === 33) {
+    bangCount++;
+    end--;
+  }
+
+  // Detect trailing unit multiplier (`K`, `M`, `B`, `万`, `千万`, `亿`)
+  let unitMult = 1;
+  if (end > idx) {
+    const u1 = rawText.charAt(end - 1);
+    if (u1 === 'K' || u1 === 'k') {
+      unitMult = 1_000;
+      end--;
+    } else if (u1 === 'M' || u1 === 'm') {
+      unitMult = 1_000_000;
+      end--;
+    } else if (u1 === 'B' || u1 === 'b') {
+      unitMult = 1_000_000_000;
+      end--;
+    } else if (u1 === '亿') {
+      unitMult = 100_000_000;
+      end--;
+    } else if (u1 === '万') {
+      end--;
+      if (end > idx && rawText.charAt(end - 1) === '千') {
+        unitMult = 10_000_000;
+        end--;
+      } else {
+        unitMult = 10_000;
+      }
+    }
+  }
+
+  // Parse numeric core (ignoring existing commas)
+  let numStr = '';
+  for (let i = idx; i < end; i++) {
+    const ch = rawText.charCodeAt(i);
+    if ((ch >= 48 && ch <= 57) || ch === 46) {
+      numStr += rawText.charAt(i);
+    } else if (ch !== 44 && ch !== 32) {
+      // Contains custom suffix (like '元宝'); keep rawText intact
+      return rawText;
+    }
+  }
+
+  const parsed = Number(numStr);
+  if (!Number.isFinite(parsed)) return rawText;
+
+  const absVal = Math.round(parsed * unitMult);
+  const bang =
+    kind === 'mega_crit'
+      ? '!!'
+      : kind === 'crit'
+        ? absVal >= 100_000 && bangCount >= 2
+          ? '!!'
+          : '!'
+        : bangCount >= 2
+          ? '!!'
+          : bangCount === 1
+            ? '!'
+            : '';
+
+  if (absVal >= 1_000_000_000) {
+    return `${sign}${(absVal / 1_000_000_000).toFixed(2)}B${bang}`;
+  }
+  if (absVal >= 1_000_000) {
+    return `${sign}${(absVal / 1_000_000).toFixed(2)}M${bang}`;
+  }
+  return `${sign}${formatUnderMillionCommas(absVal)}${bang}`;
+}
 
 /** Pure bitwise color helpers (zero allocation) for multi-tone blazing sword & energy gradients */
 function deriveHotOuterColor(color: number): number {
   const r = (color >> 16) & 0xff;
   const g = (color >> 8) & 0xff;
   const b = color & 0xff;
-  // Warm fiery/gold palettes shift outer aura toward deep molten crimson-orange
   if (r > 180 && r > b * 1.45) {
     const nr = Math.min(255, Math.round(r * 0.95));
     const ng = Math.max(24, Math.round(g * 0.34));
     const nb = Math.max(10, Math.round(b * 0.25));
     return (nr << 16) | (ng << 8) | nb;
   }
-  // Cool / arcane palettes deepen toward saturated electric halo
   const nr = Math.round(r * 0.68);
   const ng = Math.round(g * 0.72);
   const nb = Math.min(255, Math.round(b * 0.95 + 22));
@@ -229,7 +365,6 @@ function deriveHotMidColor(color: number): number {
   const g = (color >> 8) & 0xff;
   const b = color & 0xff;
   if (r > 180 && r > b * 1.45) {
-    // Shift warm blades toward blazing incandescent amber-gold
     const nr = Math.min(255, Math.round(r + (255 - r) * 0.65));
     const ng = Math.min(255, Math.round(g + (232 - g) * 0.58));
     const nb = Math.min(255, Math.round(b + (110 - b) * 0.4));
@@ -263,7 +398,6 @@ function drawSingleCrescentBand(
     if (i === 0) g.moveTo(px, py);
     else g.lineTo(px, py);
   }
-  // Tapered inner trailing curve (thicker toward leading tip for sleek gossamer cleave sweep)
   for (let i = segments; i >= 0; i--) {
     const t = i / segments;
     const a = angleOffset - halfArc + t * halfArc * 2;
@@ -276,6 +410,8 @@ function drawSingleCrescentBand(
   g.closePath().fill({ color: fill, alpha });
 }
 
+type ChromaticSlashTier = 'none' | 'ciying_edge' | 'ten_color';
+
 function drawCrescentIntoGraphics(
   g: Graphics,
   radius: number,
@@ -285,52 +421,84 @@ function drawCrescentIntoGraphics(
   isDouble: boolean,
   secondaryGlow: boolean,
   offsetX = 0,
+  chromaticTier: ChromaticSlashTier = 'none',
 ): void {
   g.clear();
   const bladeCount = isDouble ? 2 : 1;
   const clampedArc = clamp(arcRad, 0.45, Math.PI * 1.92);
   const segments = clampedArc > Math.PI * 1.1 ? 32 : 24;
-  const outerAuraCol = deriveHotOuterColor(color);
-  const hotMidCol = deriveHotMidColor(color);
+  const outerAuraCol =
+    chromaticTier === 'ten_color' ? 0xff2e93 : deriveHotOuterColor(color);
+  const hotMidCol =
+    chromaticTier === 'ten_color' ? 0xffe066 : deriveHotMidColor(color);
 
   for (let b = 0; b < bladeCount; b++) {
     const angleOffset = b === 0 ? 0 : Math.PI;
     const halfArc = isDouble ? Math.min(clampedArc * 0.48, Math.PI * 0.68) : clampedArc * 0.5;
 
-    // W3 Volumetric 5-layer translucent optical bloom falloff (feathered atmospheric veil, no harsh stripe!)
-    // Layer 1: Wide misty atmospheric gossamer halo
     if (secondaryGlow) {
+      // Layer 1: Wide atmospheric prism/flame halo
       drawSingleCrescentBand(
         g,
         radius,
         angleOffset,
         Math.min(Math.PI * 0.98, halfArc + 0.12),
         segments,
-        width * 0.68,
-        width * 2.55,
+        width * 0.72,
+        width * 2.6,
         outerAuraCol,
-        0.11,
+        chromaticTier === 'ten_color' ? 0.18 : 0.12,
         offsetX,
         0.72,
       );
 
-      // Layer 2: Soft feathered outer optical bloom skirt
-      drawSingleCrescentBand(
-        g,
-        radius,
-        angleOffset,
-        Math.min(Math.PI * 0.96, halfArc + 0.06),
-        segments,
-        width * 0.4,
-        width * 1.82,
-        outerAuraCol,
-        0.18,
-        offsetX,
-        0.66,
-      );
+      // Layer 2: Secondary chromatic Ciying neon band (Electric Cyan / Emerald prism split!)
+      if (chromaticTier !== 'none') {
+        drawSingleCrescentBand(
+          g,
+          radius,
+          angleOffset - 0.04,
+          Math.min(Math.PI * 0.96, halfArc + 0.08),
+          segments,
+          width * 0.52,
+          width * 1.45,
+          0x00f0ff,
+          chromaticTier === 'ten_color' ? 0.34 : 0.22,
+          offsetX,
+          0.64,
+        );
+        drawSingleCrescentBand(
+          g,
+          radius,
+          angleOffset + 0.05,
+          Math.min(Math.PI * 0.95, halfArc + 0.05),
+          segments,
+          width * 0.34,
+          width * 1.95,
+          0xff2e93,
+          chromaticTier === 'ten_color' ? 0.32 : 0.18,
+          offsetX,
+          0.66,
+        );
+      } else {
+        drawSingleCrescentBand(
+          g,
+          radius,
+          angleOffset,
+          Math.min(Math.PI * 0.96, halfArc + 0.06),
+          segments,
+          width * 0.4,
+          width * 1.82,
+          outerAuraCol,
+          0.18,
+          offsetX,
+          0.66,
+        );
+      }
     }
 
-    // Layer 3: Translucent saturated energy veil (silky glass glow, not opaque cartoon block)
+    // Layer 3: Saturated main energy body (Imperial Gold for Ten-Color Ciying!)
+    const bodyCol = chromaticTier === 'ten_color' ? 0xffd700 : color;
     drawSingleCrescentBand(
       g,
       radius,
@@ -338,14 +506,30 @@ function drawCrescentIntoGraphics(
       halfArc,
       segments,
       width * 0.18,
-      width * 1.18,
-      color,
-      secondaryGlow ? 0.34 : 0.52,
+      width * 1.2,
+      bodyCol,
+      secondaryGlow ? 0.42 : 0.55,
       offsetX,
       0.62,
     );
 
-    // Layer 4: Luminous incandescent inner bevel sheen
+    // Layer 4: Luminous inner bevel sheen (Emerald-Cyan inner prism on Ten-Color!)
+    if (chromaticTier === 'ten_color' && secondaryGlow) {
+      drawSingleCrescentBand(
+        g,
+        radius - width * 0.38,
+        angleOffset,
+        halfArc * 0.88,
+        segments,
+        0,
+        width * 0.55,
+        0x10f59a,
+        0.34,
+        offsetX,
+        0.6,
+      );
+    }
+
     drawSingleCrescentBand(
       g,
       radius,
@@ -353,31 +537,31 @@ function drawCrescentIntoGraphics(
       halfArc * 0.94,
       segments,
       width * 0.05,
-      width * 0.56,
+      width * 0.58,
       hotMidCol,
-      secondaryGlow ? 0.54 : 0.68,
+      secondaryGlow ? 0.62 : 0.72,
       offsetX,
       0.58,
     );
 
-    // Layer 5: Razor-sharp honed white-gold leading bevel edge
+    // Layer 5: Razor-sharp honed white-gold leading edge
     drawSingleCrescentBand(
       g,
       radius,
       angleOffset,
-      halfArc * 0.89,
+      halfArc * 0.9,
       segments,
       0,
-      Math.max(2.2, width * 0.2),
+      Math.max(2.4, width * 0.22),
       0xfffef6,
-      0.96,
+      0.98,
       offsetX,
       0.52,
     );
 
-    // Specular jewel-bevel pinpoint rim line along the outer leading sweep
-    const specStart = angleOffset - halfArc * 0.82;
-    const specEnd = angleOffset + halfArc * 0.88;
+    // Outer specular leading rim line
+    const specStart = angleOffset - halfArc * 0.84;
+    const specEnd = angleOffset + halfArc * 0.9;
     const specSteps = 16;
     for (let i = 0; i <= specSteps; i++) {
       const a = specStart + (i / specSteps) * (specEnd - specStart);
@@ -388,16 +572,20 @@ function drawCrescentIntoGraphics(
     }
     g.stroke({
       color: 0xffffff,
-      width: Math.max(1.2, width * 0.065),
-      alpha: 0.9,
+      width: Math.max(1.3, width * 0.07),
+      alpha: 0.94,
       cap: 'round',
     });
 
-    // Delicate gossamer trailing silk-wisp filaments inside the slash wake
+    // Chromatic razor silk-wisp filaments inside the slash wake (`十彩刺影刀丝`)
     if (secondaryGlow && width >= 11) {
       const streak1R = Math.max(12, radius - width * 0.34);
-      const streak2R = Math.max(10, radius - width * 0.64);
-      const streak3R = Math.max(9, radius - width * 0.96);
+      const streak2R = Math.max(10, radius - width * 0.66);
+      const streak3R = Math.max(9, radius - width * 0.98);
+
+      const s1Col = chromaticTier !== 'none' ? 0x00f0ff : 0xfff9db;
+      const s2Col = chromaticTier !== 'none' ? 0xff2e93 : hotMidCol;
+      const s3Col = chromaticTier === 'ten_color' ? 0xffe600 : outerAuraCol;
 
       const s1Start = angleOffset - halfArc * 0.86;
       const s1End = angleOffset + halfArc * 0.84;
@@ -408,7 +596,12 @@ function drawCrescentIntoGraphics(
         if (i === 0) g.moveTo(px, py);
         else g.lineTo(px, py);
       }
-      g.stroke({ color: 0xfff9db, width: Math.max(1.1, width * 0.055), alpha: 0.42, cap: 'round' });
+      g.stroke({
+        color: s1Col,
+        width: Math.max(1.2, width * 0.065),
+        alpha: chromaticTier !== 'none' ? 0.68 : 0.42,
+        cap: 'round',
+      });
 
       const s2Start = angleOffset - halfArc * 0.78;
       const s2End = angleOffset + halfArc * 0.68;
@@ -419,7 +612,12 @@ function drawCrescentIntoGraphics(
         if (i === 0) g.moveTo(px, py);
         else g.lineTo(px, py);
       }
-      g.stroke({ color: hotMidCol, width: Math.max(1.0, width * 0.05), alpha: 0.3, cap: 'round' });
+      g.stroke({
+        color: s2Col,
+        width: Math.max(1.1, width * 0.058),
+        alpha: chromaticTier !== 'none' ? 0.62 : 0.3,
+        cap: 'round',
+      });
 
       const s3Start = angleOffset - halfArc * 0.66;
       const s3End = angleOffset + halfArc * 0.48;
@@ -430,18 +628,21 @@ function drawCrescentIntoGraphics(
         if (i === 0) g.moveTo(px, py);
         else g.lineTo(px, py);
       }
-      g.stroke({ color: outerAuraCol, width: Math.max(0.9, width * 0.045), alpha: 0.2, cap: 'round' });
+      g.stroke({
+        color: s3Col,
+        width: Math.max(1.0, width * 0.05),
+        alpha: chromaticTier !== 'none' ? 0.5 : 0.2,
+        cap: 'round',
+      });
     }
   }
 }
 
 function drawMeteorRock(g: Graphics): void {
   g.clear();
-  // Craggy dark-obsidian meteor core rimmed with molten gold-orange fissures
   g.poly([-12, -5, -5, -13, 6, -11, 14, -2, 10, 10, -2, 13, -13, 6])
     .fill({ color: 0x29110d, alpha: 0.96 })
     .stroke({ color: 0xff6b2c, width: 2.2 });
-  // Glowing lava magma veins across meteorite face
   g.moveTo(-8, -4).lineTo(-1, -1).lineTo(7, -6).stroke({ color: 0xfde047, width: 1.8, cap: 'round' });
   g.moveTo(-1, -1).lineTo(3, 8).stroke({ color: 0xff5a1f, width: 2.0, cap: 'round' });
   g.circle(2, -1, 4.2).fill({ color: 0xfff3b0, alpha: 0.92 });
@@ -461,12 +662,22 @@ function drawProjectileShape(
   switch (style) {
     case 'wave': {
       const arcR = r * 2.15;
-      // Center crescent belly directly over projectile hitbox (0, 0) so glow hugs the wave
-      drawCrescentIntoGraphics(g, arcR, 1.92, Math.max(11, r * 0.78), color, false, true, -arcR * 0.78);
+      const isChroma =
+        color === 0xffd700 || color === 0xff2e93 || color === 0x00f0ff || r >= 22;
+      drawCrescentIntoGraphics(
+        g,
+        arcR,
+        1.92,
+        Math.max(11, r * 0.78),
+        color,
+        false,
+        true,
+        -arcR * 0.78,
+        isChroma ? 'ten_color' : 'ciying_edge',
+      );
       break;
     }
     case 'fireball': {
-      // Sweeping molten comet envelope + blazing core
       g.poly([
         -r * 2.35,
         0,
@@ -492,7 +703,6 @@ function drawProjectileShape(
     }
     case 'sword': {
       const len = r * 2.3;
-      // Outer energy sheath around flying sword
       g.poly([
         len * 1.12,
         0,
@@ -505,7 +715,6 @@ function drawProjectileShape(
         len * 0.66,
         r * 0.54,
       ]).fill({ color: outerCol, alpha: 0.38 });
-      // Main luminous celadon/energy blade
       g.poly([
         len,
         0,
@@ -518,7 +727,6 @@ function drawProjectileShape(
         len * 0.65,
         r * 0.38,
       ]).fill({ color, alpha: 0.94 });
-      // Incandescent white-gold blade spine
       g.poly([
         len * 0.95,
         0,
@@ -531,7 +739,6 @@ function drawProjectileShape(
         len * 0.58,
         r * 0.16,
       ]).fill({ color: 0xffffff, alpha: 0.99 });
-      // Forged gilded crossguard + dark hilt + pommel jewel
       g.poly([
         -len * 0.56,
         -r * 0.68,
@@ -564,7 +771,6 @@ function drawProjectileShape(
       g.moveTo(-len * 0.7, 0)
         .lineTo(len * 0.75, 0)
         .stroke({ color: 0xffffff, width: 2.0, alpha: 0.99, cap: 'round' });
-      // Sleek luminous arrowhead & energy fletching
       g.poly([len * 1.08, 0, len * 0.45, -r * 0.5, len * 0.64, 0, len * 0.45, r * 0.5]).fill({
         color: 0xfffbeb,
         alpha: 0.99,
@@ -587,12 +793,10 @@ function drawProjectileShape(
 }
 
 /**
- * Zero-GC pooled PixiJS v8 VFX renderer obeying adaptive VfxBudget caps.
- *
- * Layer mounting guide:
- * - Mount `groundLayer`, `midLayer`, `topLayer` in world space (inside camera container).
- * - Mount `screenLayer` in screen space (directly on `app.stage` above world) for the
- *   epic red/darkgold drop screen-edge vignette flash.
+ * Zero-GC pooled PixiJS v8 VFX renderer obeying adaptive VfxBudget caps (`0` dynamic filters!).
+ * Upgraded for Scheme M3 × Ten-Color Ciying Legend of Mir:
+ * - Multi-band Chromatic / Ten-Color Ciying Slash Ribbons + `刺影残影` Diamond Star Sparks
+ * - Million-Scale Hyper-Mir Critical Hit Typography (`48,600` / `999,888!!` / `2.68M!`)
  */
 export class VfxEngine {
   readonly groundLayer = new Container();
@@ -602,6 +806,7 @@ export class VfxEngine {
 
   private readonly atlas: GlowTextureAtlas;
   private budget: VfxBudget = DEFAULT_BUDGET;
+  private clockSec = 0;
 
   private readonly particlePool: ObjectPool<PooledParticle>;
   private readonly slashPool: ObjectPool<PooledSlash>;
@@ -614,7 +819,6 @@ export class VfxEngine {
   private readonly activeProjectilesById = new Map<string, PooledProjectileNode>();
   private readonly syncedIdsScratch = new Set<string>();
 
-  // Multi-second Dark Gold Set Awakening Ultimate director (zero per-frame alloc)
   private readonly ultimateFloorPivot = new Container();
   private readonly ultimateFloorGfx = new Graphics();
   private readonly ultimateFloorRing: Sprite;
@@ -628,7 +832,6 @@ export class VfxEngine {
   private readonly orbitSwordGlows: Sprite[] = [];
   private readonly orbitSwordColors: number[] = [];
 
-  // Screen-edge vignette flash (4 edge additive glow bars, never obscures center action)
   private readonly flashContainer = new Container();
   private readonly flashEdges: [Sprite, Sprite, Sprite, Sprite];
   private flashTimer = 0;
@@ -642,7 +845,6 @@ export class VfxEngine {
     this.topLayer.label = 'vfx-top';
     this.screenLayer.label = 'vfx-screen';
 
-    // Pre-allocate pooled particles
     this.particlePool = new ObjectPool<PooledParticle>(
       () => {
         const sprite = new Sprite(this.atlas.spark);
@@ -687,7 +889,7 @@ export class VfxEngine {
       },
     );
 
-    // Pre-allocate pooled multi-layered slash crescent ribbons + glowing blade-tip star flares
+    // Pre-allocate pooled Ten-Color Ciying chromatic slash ribbons + prism star flares
     this.slashPool = new ObjectPool<PooledSlash>(
       () => {
         const container = new Container();
@@ -702,6 +904,26 @@ export class VfxEngine {
         outerBloomB.blendMode = 'add';
         outerBloomB.visible = false;
 
+        const chromaOuterA = new Sprite(this.atlas.chromaticArc);
+        chromaOuterA.anchor.set(0.5);
+        chromaOuterA.blendMode = 'add';
+        chromaOuterA.visible = false;
+
+        const chromaInnerA = new Sprite(this.atlas.chromaticArc);
+        chromaInnerA.anchor.set(0.5);
+        chromaInnerA.blendMode = 'add';
+        chromaInnerA.visible = false;
+
+        const chromaOuterB = new Sprite(this.atlas.chromaticArc);
+        chromaOuterB.anchor.set(0.5);
+        chromaOuterB.blendMode = 'add';
+        chromaOuterB.visible = false;
+
+        const chromaInnerB = new Sprite(this.atlas.chromaticArc);
+        chromaInnerB.anchor.set(0.5);
+        chromaInnerB.blendMode = 'add';
+        chromaInnerB.visible = false;
+
         const bloomA = new Sprite(this.atlas.slashGlow);
         bloomA.anchor.set(0.5);
         bloomA.blendMode = 'add';
@@ -714,16 +936,16 @@ export class VfxEngine {
         const ribbon = new Graphics();
         ribbon.blendMode = 'add';
 
-        const tipFlareA = new Sprite(this.atlas.star);
+        const tipFlareA = new Sprite(this.atlas.ciyingSpark);
         tipFlareA.anchor.set(0.5);
         tipFlareA.blendMode = 'add';
 
-        const tipFlareB = new Sprite(this.atlas.star);
+        const tipFlareB = new Sprite(this.atlas.ciyingSpark);
         tipFlareB.anchor.set(0.5);
         tipFlareB.blendMode = 'add';
         tipFlareB.visible = false;
 
-        const arcGlintA = new Sprite(this.atlas.star);
+        const arcGlintA = new Sprite(this.atlas.ciyingSpark);
         arcGlintA.anchor.set(0.5);
         arcGlintA.blendMode = 'add';
         arcGlintA.visible = false;
@@ -736,6 +958,10 @@ export class VfxEngine {
         container.addChild(
           outerBloomA,
           outerBloomB,
+          chromaOuterA,
+          chromaInnerA,
+          chromaOuterB,
+          chromaInnerB,
           bloomA,
           bloomB,
           ribbon,
@@ -750,6 +976,10 @@ export class VfxEngine {
           ribbon,
           outerBloomA,
           outerBloomB,
+          chromaOuterA,
+          chromaInnerA,
+          chromaOuterB,
+          chromaInnerB,
           bloomA,
           bloomB,
           tipFlareA,
@@ -763,15 +993,22 @@ export class VfxEngine {
           spinSpeed: 0,
           startScale: 0.9,
           endScale: 1.08,
+          isPrismatic: false,
+          chromaSeed: 0,
         };
       },
       (s) => {
         s.container.visible = false;
         s.outerBloomB.visible = false;
+        s.chromaOuterA.visible = false;
+        s.chromaInnerA.visible = false;
+        s.chromaOuterB.visible = false;
+        s.chromaInnerB.visible = false;
         s.bloomB.visible = false;
         s.tipFlareB.visible = false;
         s.arcGlintA.visible = false;
         s.arcGlintB.visible = false;
+        s.isPrismatic = false;
         s.age = 0;
       },
       {
@@ -781,7 +1018,6 @@ export class VfxEngine {
       },
     );
 
-    // Pre-allocate pooled chain lightning bolts
     this.lightningPool = new ObjectPool<PooledLightning>(
       () => {
         const gfx = new Graphics();
@@ -801,7 +1037,6 @@ export class VfxEngine {
       },
     );
 
-    // Pre-allocate pooled blazing meteors with comet wake, obsidian rock & runic impact rings
     this.meteorPool = new ObjectPool<PooledMeteor>(
       () => {
         const container = new Container();
@@ -875,20 +1110,21 @@ export class VfxEngine {
       },
     );
 
-    // Pre-allocate pooled floating combat damage numbers (2x crisp forged-gold outlined typography)
+    // Pre-allocate pooled Hyper-Mir floating combat damage numbers (2x HiDPI, zero per-frame TextStyle alloc!)
     this.damageTextPool = new ObjectPool<PooledDamageText>(
       () => {
         const node = new Text({
           text: '0',
           resolution: 2,
           style: {
-            fontFamily: 'Impact, "Arial Black", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif',
-            fontSize: 18,
+            fontFamily:
+              'Impact, "Arial Black", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif',
+            fontSize: 19,
             fontWeight: '900',
             fill: 0xffffff,
             stroke: DAMAGE_STROKE_NORMAL,
             dropShadow: DAMAGE_SHADOW_NORMAL,
-            letterSpacing: 0.5,
+            letterSpacing: 0.6,
           },
         });
         node.anchor.set(0.5);
@@ -901,7 +1137,7 @@ export class VfxEngine {
           vx: 0,
           vy: 0,
           age: 0,
-          lifetime: 0.72,
+          lifetime: 0.74,
           baseScale: 1,
           isCrit: false,
           isMegaCrit: false,
@@ -921,7 +1157,6 @@ export class VfxEngine {
       },
     );
 
-    // Pre-allocate pooled projectile visuals (outer flame/energy aura + core glow + crisp shape)
     this.projectilePool = new ObjectPool<PooledProjectileNode>(
       () => {
         const container = new Container();
@@ -966,7 +1201,6 @@ export class VfxEngine {
       },
     );
 
-    // Pre-allocate pooled laser/breath beams
     this.beamPool = new ObjectPool<PooledBeam>(
       () => {
         const container = new Container();
@@ -991,7 +1225,6 @@ export class VfxEngine {
       },
     );
 
-    // Pre-allocate pooled sky-falling laser/immortal swords for Astral Saber & Celestial Lotus ultimates
     this.skySwordPool = new ObjectPool<PooledSkySword>(
       () => {
         const container = new Container();
@@ -1032,7 +1265,6 @@ export class VfxEngine {
       },
     );
 
-    // Pre-allocate sustained ultimate floor seal + rotating runeRing inside isometric ground pivot
     this.ultimateFloorPivot.scale.set(1, 0.72);
     this.ultimateFloorPivot.visible = false;
     this.ultimateFloorGfx.blendMode = 'add';
@@ -1048,13 +1280,12 @@ export class VfxEngine {
     this.dragonBreathGlow.anchor.set(0.5);
     this.dragonBreathGlow.blendMode = 'add';
     this.dragonBreathGlow.visible = false;
-    this.dragonBreathStar = new Sprite(this.atlas.star);
+    this.dragonBreathStar = new Sprite(this.atlas.ciyingSpark);
     this.dragonBreathStar.anchor.set(0.5);
     this.dragonBreathStar.blendMode = 'add';
     this.dragonBreathStar.visible = false;
     this.midLayer.addChild(this.dragonBreathGlow, this.dragonBreathGfx, this.dragonBreathStar);
 
-    // Pre-allocate orbit sword visual nodes
     for (let i = 0; i < MAX_ORBIT_SWORD_NODES; i++) {
       const container = new Container();
       container.visible = false;
@@ -1074,7 +1305,6 @@ export class VfxEngine {
       this.orbitSwordColors.push(-1);
     }
 
-    // Build screen-edge additive flash overlay
     this.flashContainer.visible = false;
     const topEdge = new Sprite(this.atlas.softGlow);
     const bottomEdge = new Sprite(this.atlas.softGlow);
@@ -1089,7 +1319,6 @@ export class VfxEngine {
     this.screenLayer.addChild(this.flashContainer);
   }
 
-  /** Helper to spawn a single pooled particle obeying current VfxBudget */
   private emitParticle(opts: {
     texture: Sprite['texture'];
     x: number;
@@ -1112,10 +1341,8 @@ export class VfxEngine {
     priority?: 'normal' | 'epic';
   }): void {
     const cap = opts.priority === 'epic' ? MAX_PARTICLES : this.budget.maxParticles;
-    if (this.particlePool.activeCount >= cap) {
-      if (opts.priority !== 'epic') {
-        return;
-      }
+    if (this.particlePool.activeCount >= cap && opts.priority !== 'epic') {
+      return;
     }
 
     const p = this.particlePool.acquire();
@@ -1153,7 +1380,10 @@ export class VfxEngine {
     p.orientToVelocity = opts.orientToVelocity ?? false;
   }
 
-  /** Spawns blazing multi-layered heroic blade crescent slash arcs + tip flares & ember showers */
+  /**
+   * Spawns Legend of Mir Ten-Color Ciying Slash Ribbons + Chromatic Edge Arcs + `刺影残影` Diamond Star Sparks!
+   * Strictly additive `GlowTextureAtlas` sprites & pooled Graphics (`0` dynamic filters!).
+   */
   spawnSlashArc(
     x: number,
     y: number,
@@ -1171,11 +1401,43 @@ export class VfxEngine {
     if (!slot) return;
 
     const arcRad = clamp(arcDeg, 35, 360) * DEG_TO_RAD;
-    const drawRadius = Math.max(30, radius);
+    const drawRadius = Math.max(32, radius);
     const drawWidth = Math.max(11, width);
-    const outerAuraCol = deriveHotOuterColor(color);
-    const hotMidCol = deriveHotMidColor(color);
-    const halfArc = isDouble ? Math.min(arcRad * 0.48, Math.PI * 0.68) : Math.min(arcRad * 0.5, Math.PI * 0.96);
+    const halfArc = isDouble
+      ? Math.min(arcRad * 0.48, Math.PI * 0.68)
+      : Math.min(arcRad * 0.5, Math.PI * 0.96);
+
+    const ultSet = this.activeUltimate?.setId ?? null;
+    const isTenColorUlt =
+      ultSet === 'dragon_sovereign' || ultSet === 'astral_saber' || ultSet === 'celestial_lotus';
+    const isPrismaticColor =
+      color === 0xffd700 || color === 0xffe066 || color === 0xffe600 || color === 0xff2e93;
+    const isTenColor = isTenColorUlt || isPrismaticColor || drawWidth >= 24;
+    const isCiyingEdge =
+      isTenColor ||
+      ultSet !== null ||
+      drawWidth >= 16 ||
+      drawRadius >= 132 ||
+      color === 0xff2e63 ||
+      color === 0xf43f5e ||
+      color === 0x00f0ff ||
+      color === 0x00f5ff ||
+      color === 0x00e5ff ||
+      color === 0xc084fc ||
+      color === 0xf59e0b ||
+      color === 0xff4d1a;
+
+    const chromaticTier: ChromaticSlashTier = isTenColor
+      ? 'ten_color'
+      : isCiyingEdge
+        ? 'ciying_edge'
+        : 'none';
+
+    slot.isPrismatic = isTenColor;
+    slot.chromaSeed = (this.clockSec * 5.0 + angleRad) % 10;
+
+    const outerAuraCol = isTenColor ? 0xff2e93 : deriveHotOuterColor(color);
+    const hotMidCol = isTenColor ? 0xffe066 : deriveHotMidColor(color);
 
     drawCrescentIntoGraphics(
       slot.ribbon,
@@ -1185,29 +1447,45 @@ export class VfxEngine {
       color,
       isDouble,
       this.budget.enableSecondaryGlow,
+      0,
+      chromaticTier,
     );
 
-    // Position soft volumetric outer optical halo & feathered crescent bloom sprites cleanly over the ribbon
     const bloomScale = (drawRadius * 2.2) / 140;
     slot.outerBloomA.visible = this.budget.enableSecondaryGlow;
     if (this.budget.enableSecondaryGlow) {
       slot.outerBloomA.tint = outerAuraCol;
-      slot.outerBloomA.scale.set(bloomScale * 1.24);
-      slot.outerBloomA.rotation = -0.05;
-      slot.outerBloomA.alpha = 0.34;
+      slot.outerBloomA.scale.set(bloomScale * 1.25);
+      slot.outerBloomA.rotation = -0.06;
+      slot.outerBloomA.alpha = isTenColor ? 0.44 : 0.34;
     }
 
-    slot.bloomA.tint = color;
+    // Layer razor-sharp Chromatic Ciying Edge Arcs (Gold + Neon Magenta + Electric Cyan!)
+    const showChromaEdges = chromaticTier !== 'none' && this.budget.enableSecondaryGlow;
+    slot.chromaOuterA.visible = showChromaEdges;
+    slot.chromaInnerA.visible = showChromaEdges;
+    if (showChromaEdges) {
+      slot.chromaOuterA.tint = isTenColor ? 0xff2e93 : 0xffd700;
+      slot.chromaOuterA.scale.set(bloomScale * 1.09);
+      slot.chromaOuterA.rotation = -0.09;
+      slot.chromaOuterA.alpha = isTenColor ? 0.85 : 0.56;
+
+      slot.chromaInnerA.tint = 0x00f0ff;
+      slot.chromaInnerA.scale.set(bloomScale * 0.94);
+      slot.chromaInnerA.rotation = 0.07;
+      slot.chromaInnerA.alpha = isTenColor ? 0.82 : 0.5;
+    }
+
+    slot.bloomA.tint = isTenColor ? 0xffd700 : color;
     slot.bloomA.scale.set(bloomScale * 1.04);
     slot.bloomA.rotation = 0;
-    slot.bloomA.alpha = this.budget.enableSecondaryGlow ? 0.54 : 0.36;
+    slot.bloomA.alpha = this.budget.enableSecondaryGlow ? (isTenColor ? 0.64 : 0.54) : 0.38;
 
-    // Pinpoint jewel-bevel star flare riding the razor leading tip of the slash arc!
     const leadTipAngle = halfArc * 0.87;
-    const tipBaseScale = clamp(drawRadius / 165, 0.4, 0.92);
+    const tipBaseScale = clamp(drawRadius / 155, 0.44, 0.98);
     slot.tipBaseScale = tipBaseScale;
     slot.tipFlareA.visible = true;
-    slot.tipFlareA.tint = 0xfff9e2;
+    slot.tipFlareA.tint = isTenColor ? 0xffffff : 0xfff9e2;
     slot.tipFlareA.position.set(
       Math.cos(leadTipAngle) * drawRadius,
       Math.sin(leadTipAngle) * drawRadius,
@@ -1216,32 +1494,45 @@ export class VfxEngine {
     slot.tipFlareA.rotation = randRange(0, Math.PI * 0.5);
     slot.tipFlareA.alpha = 1;
 
-    // Secondary sparkling pinpoint star glints dancing along the blade sweep arc
-    const glintAngleA = halfArc * 0.3;
+    const glintAngleA = halfArc * 0.32;
     slot.arcGlintA.visible = true;
-    slot.arcGlintA.tint = 0xffffff;
+    slot.arcGlintA.tint = isTenColor ? 0x00f0ff : 0xffffff;
     slot.arcGlintA.position.set(
       Math.cos(glintAngleA) * (drawRadius * 0.985),
       Math.sin(glintAngleA) * (drawRadius * 0.985),
     );
-    slot.arcGlintA.scale.set(tipBaseScale * 0.62);
+    slot.arcGlintA.scale.set(tipBaseScale * 0.66);
     slot.arcGlintA.rotation = randRange(0, Math.PI * 0.5);
-    slot.arcGlintA.alpha = 0.92;
+    slot.arcGlintA.alpha = 0.95;
 
     if (isDouble) {
       slot.outerBloomB.visible = this.budget.enableSecondaryGlow;
       if (this.budget.enableSecondaryGlow) {
         slot.outerBloomB.tint = outerAuraCol;
-        slot.outerBloomB.scale.set(bloomScale * 1.24);
-        slot.outerBloomB.rotation = Math.PI - 0.05;
-        slot.outerBloomB.alpha = 0.34;
+        slot.outerBloomB.scale.set(bloomScale * 1.25);
+        slot.outerBloomB.rotation = Math.PI - 0.06;
+        slot.outerBloomB.alpha = isTenColor ? 0.44 : 0.34;
+      }
+
+      slot.chromaOuterB.visible = showChromaEdges;
+      slot.chromaInnerB.visible = showChromaEdges;
+      if (showChromaEdges) {
+        slot.chromaOuterB.tint = 0x00f0ff;
+        slot.chromaOuterB.scale.set(bloomScale * 1.09);
+        slot.chromaOuterB.rotation = Math.PI - 0.09;
+        slot.chromaOuterB.alpha = isTenColor ? 0.85 : 0.56;
+
+        slot.chromaInnerB.tint = 0xff2e93;
+        slot.chromaInnerB.scale.set(bloomScale * 0.94);
+        slot.chromaInnerB.rotation = Math.PI + 0.07;
+        slot.chromaInnerB.alpha = isTenColor ? 0.82 : 0.5;
       }
 
       slot.bloomB.visible = true;
-      slot.bloomB.tint = color;
+      slot.bloomB.tint = isTenColor ? 0xffd700 : color;
       slot.bloomB.scale.set(bloomScale * 1.04);
       slot.bloomB.rotation = Math.PI;
-      slot.bloomB.alpha = this.budget.enableSecondaryGlow ? 0.54 : 0.36;
+      slot.bloomB.alpha = this.budget.enableSecondaryGlow ? (isTenColor ? 0.64 : 0.54) : 0.38;
 
       slot.tipFlareB.visible = true;
       slot.tipFlareB.tint = 0xfff9e2;
@@ -1254,31 +1545,32 @@ export class VfxEngine {
       slot.tipFlareB.alpha = 1;
 
       slot.arcGlintB.visible = true;
-      slot.arcGlintB.tint = 0xffffff;
+      slot.arcGlintB.tint = isTenColor ? 0xff2e93 : 0xffffff;
       slot.arcGlintB.position.set(
         Math.cos(Math.PI + glintAngleA) * (drawRadius * 0.985),
         Math.sin(Math.PI + glintAngleA) * (drawRadius * 0.985),
       );
-      slot.arcGlintB.scale.set(tipBaseScale * 0.62);
+      slot.arcGlintB.scale.set(tipBaseScale * 0.66);
       slot.arcGlintB.rotation = randRange(0, Math.PI * 0.5);
-      slot.arcGlintB.alpha = 0.92;
+      slot.arcGlintB.alpha = 0.95;
     } else {
       slot.outerBloomB.visible = false;
+      slot.chromaOuterB.visible = false;
+      slot.chromaInnerB.visible = false;
       slot.bloomB.visible = false;
       slot.tipFlareB.visible = false;
 
-      // Trailing mid-wake jewel sparkle glint on single slash arcs
       if (this.budget.enableSecondaryGlow) {
-        const glintAngleB = -halfArc * 0.28;
+        const glintAngleB = -halfArc * 0.3;
         slot.arcGlintB.visible = true;
-        slot.arcGlintB.tint = hotMidCol;
+        slot.arcGlintB.tint = isTenColor ? 0xff2e93 : hotMidCol;
         slot.arcGlintB.position.set(
           Math.cos(glintAngleB) * (drawRadius * 0.93),
           Math.sin(glintAngleB) * (drawRadius * 0.93),
         );
-        slot.arcGlintB.scale.set(tipBaseScale * 0.52);
+        slot.arcGlintB.scale.set(tipBaseScale * 0.58);
         slot.arcGlintB.rotation = randRange(0, Math.PI * 0.5);
-        slot.arcGlintB.alpha = 0.82;
+        slot.arcGlintB.alpha = 0.88;
       } else {
         slot.arcGlintB.visible = false;
       }
@@ -1286,20 +1578,20 @@ export class VfxEngine {
 
     slot.container.position.set(x, y);
     slot.baseAngle = angleRad;
-    slot.spinSpeed = isDouble ? 13.8 : arcDeg >= 190 ? 2.6 : 1.95;
+    slot.spinSpeed = isDouble ? 13.8 : arcDeg >= 190 ? 2.65 : 2.0;
     slot.container.rotation = angleRad - slot.spinSpeed * 0.04;
     slot.startScale = 0.86;
-    slot.endScale = isDouble ? 1.14 : 1.09;
+    slot.endScale = isDouble ? 1.15 : isTenColor ? 1.12 : 1.09;
     slot.container.scale.set(slot.startScale);
     slot.container.alpha = 1;
     slot.container.visible = true;
     slot.age = 0;
-    slot.lifetime = isDouble ? 0.28 : 0.24;
+    slot.lifetime = isDouble ? 0.28 : isTenColor ? 0.26 : 0.24;
 
-    // Emit sparkling pinpoint star glints + gossamer embers & fine blade sparks along the swing arc
+    // Emit `刺影残影` diamond star sparks & chromatic streaks along the blade swing wake!
     const sparkCount = Math.max(
       4,
-      Math.round((isDouble ? 14 : 10) * this.budget.particleSpawnScale),
+      Math.round((isDouble ? 14 : isTenColor ? 12 : 10) * this.budget.particleSpawnScale),
     );
     const emitHalfArc = Math.min(arcRad * 0.5, Math.PI);
     for (let i = 0; i < sparkCount; i++) {
@@ -1310,78 +1602,114 @@ export class VfxEngine {
         t * emitHalfArc * 2 +
         randRange(-0.12, 0.12) +
         (isDouble && i % 2 === 1 ? Math.PI : 0);
-      const r = drawRadius * randRange(0.78, 1.06);
+      const r = drawRadius * randRange(0.8, 1.07);
       const px = x + Math.cos(a) * r;
       const py = y + Math.sin(a) * r;
       const tangent = a + Math.PI * 0.5;
       const kindMod = i % 4;
-      const isStarGlint = kindMod === 0 || kindMod === 2;
+      const isDiamondStar = kindMod === 0 || kindMod === 2;
       const isEmber = kindMod === 1;
-      const spd = isStarGlint ? randRange(42, 128) : randRange(105, 240);
-      const tex = isStarGlint ? this.atlas.star : isEmber ? this.atlas.ember : this.atlas.spark;
-      const pColor =
-        kindMod === 0
-          ? 0xffffff
-          : kindMod === 2
-            ? 0xfff5cc
-            : isEmber
-              ? hotMidCol
-              : color;
+      const spd = isDiamondStar ? randRange(46, 138) : randRange(110, 248);
+      const tex = isDiamondStar
+        ? isCiyingEdge
+          ? this.atlas.ciyingSpark
+          : this.atlas.star
+        : isEmber
+          ? this.atlas.ember
+          : this.atlas.spark;
+
+      let pColor: number;
+      if (isTenColor) {
+        pColor =
+          kindMod === 0
+            ? 0xffe066
+            : kindMod === 1
+              ? 0xff2e93
+              : kindMod === 2
+                ? 0x00f0ff
+                : 0x10f59a;
+      } else if (isCiyingEdge) {
+        pColor =
+          kindMod === 0
+            ? 0xffffff
+            : kindMod === 2
+              ? 0xffe066
+              : isEmber
+                ? hotMidCol
+                : color;
+      } else {
+        pColor =
+          kindMod === 0
+            ? 0xffffff
+            : kindMod === 2
+              ? 0xfff5cc
+              : isEmber
+                ? hotMidCol
+                : color;
+      }
 
       this.emitParticle({
         texture: tex,
         x: px,
         y: py,
-        vx: Math.cos(tangent) * spd + Math.cos(a) * (isStarGlint ? 36 : 68),
-        vy: Math.sin(tangent) * spd + Math.sin(a) * (isStarGlint ? 36 : 68),
+        vx: Math.cos(tangent) * spd + Math.cos(a) * (isDiamondStar ? 38 : 70),
+        vy: Math.sin(tangent) * spd + Math.sin(a) * (isDiamondStar ? 38 : 70),
         color: pColor,
-        lifetime: isStarGlint ? randRange(0.22, 0.4) : randRange(0.18, 0.34),
-        startScaleX: kindMod === 0 ? 0.32 : kindMod === 2 ? 0.22 : isEmber ? 0.34 : 0.44,
-        startScaleY: kindMod === 0 ? 0.32 : kindMod === 2 ? 0.22 : isEmber ? 0.24 : 0.19,
+        lifetime: isDiamondStar ? randRange(0.24, 0.42) : randRange(0.18, 0.34),
+        startScaleX: kindMod === 0 ? 0.36 : kindMod === 2 ? 0.26 : isEmber ? 0.34 : 0.46,
+        startScaleY: kindMod === 0 ? 0.36 : kindMod === 2 ? 0.26 : isEmber ? 0.24 : 0.19,
         endScaleX: 0.03,
         endScaleY: 0.03,
-        startAlpha: isStarGlint ? 0.96 : 0.92,
-        drag: isStarGlint ? 4.8 : isEmber ? 4.2 : 5.6,
-        rotation: isStarGlint ? randRange(0, Math.PI * 0.5) : undefined,
-        rotationSpeed: isStarGlint ? (kindMod === 0 ? 6.2 : -5.4) : 0,
-        orientToVelocity: !isStarGlint,
+        startAlpha: isDiamondStar ? 0.98 : 0.92,
+        drag: isDiamondStar ? 4.6 : isEmber ? 4.2 : 5.6,
+        rotation: isDiamondStar ? randRange(0, Math.PI * 0.5) : undefined,
+        rotationSpeed: isDiamondStar ? (kindMod === 0 ? 6.6 : -5.8) : 0,
+        orientToVelocity: !isDiamondStar,
       });
     }
   }
 
-  /** Crisp additive spark burst + molten embers + impact star flash */
+  /** Crisp additive spark burst + Ciying diamond star impact flash */
   spawnHitSparks(x: number, y: number, color: number, count = 8): void {
     const scaled = Math.max(2, Math.round(count * this.budget.particleSpawnScale));
     const hotMid = deriveHotMidColor(color);
+    const isTenColorUlt = this.activeUltimate?.setId === 'dragon_sovereign';
 
-    // Quick white-gold impact flash star
     this.emitParticle({
-      texture: this.atlas.star,
+      texture: this.atlas.ciyingSpark,
       x,
       y,
       vx: 0,
       vy: 0,
-      color: 0xfff8d6,
-      lifetime: 0.14,
-      startScaleX: 0.56,
+      color: isTenColorUlt ? 0x00f0ff : 0xfff8d6,
+      lifetime: 0.15,
+      startScaleX: 0.6,
       endScaleX: 0.08,
       startAlpha: 1,
       rotation: randRange(0, Math.PI),
-      rotationSpeed: 4.5,
+      rotationSpeed: 5.0,
     });
 
     for (let i = 0; i < scaled; i++) {
       const a = randRange(0, Math.PI * 2);
-      const spd = randRange(105, 310);
+      const spd = randRange(108, 315);
       const isHot = i % 3 === 0;
       const isEmber = i % 3 === 1;
+      const sparkCol = isTenColorUlt
+        ? sampleCiyingTenColor(this.clockSec, i * 2.1)
+        : isHot
+          ? 0xffffff
+          : isEmber
+            ? hotMid
+            : color;
+
       this.emitParticle({
         texture: isEmber ? this.atlas.ember : this.atlas.spark,
         x,
         y,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        color: isHot ? 0xffffff : isEmber ? hotMid : color,
+        color: sparkCol,
         lifetime: randRange(0.16, 0.32),
         startScaleX: isEmber ? randRange(0.24, 0.42) : randRange(0.3, 0.58),
         startScaleY: isEmber ? randRange(0.2, 0.32) : randRange(0.15, 0.28),
@@ -1395,7 +1723,7 @@ export class VfxEngine {
     }
   }
 
-  /** Jagged glowing chain-lightning arcs with crackling fork branches connecting world points */
+  /** Jagged glowing chain-lightning arcs connecting world points */
   spawnChainLightning(points: readonly Vec2[], color = 0x60a5fa): void {
     if (points.length < 2) return;
     const bolt = this.lightningPool.acquire();
@@ -1404,7 +1732,6 @@ export class VfxEngine {
     const g = bolt.gfx;
     g.clear();
 
-    // Build jagged polyline across each hop using zero-GC scratch buffer
     LIGHTNING_PTS_SCRATCH.length = 0;
     for (let i = 0; i < points.length - 1; i++) {
       const a = points[i];
@@ -1443,7 +1770,6 @@ export class VfxEngine {
     strokeJagged(color, 5.4, 0.92);
     strokeJagged(0xffffff, 2.2, 1.0);
 
-    // Subtle crackling fork sub-branches off mid vertices (zero allocation)
     if (this.budget.enableSecondaryGlow && LIGHTNING_PTS_SCRATCH.length >= 8) {
       const stepIdx = Math.max(4, Math.floor(LIGHTNING_PTS_SCRATCH.length / 4) & ~1);
       for (let idx = 4; idx < LIGHTNING_PTS_SCRATCH.length - 2; idx += stepIdx) {
@@ -1474,11 +1800,10 @@ export class VfxEngine {
     bolt.age = 0;
     bolt.lifetime = 0.25;
 
-    // Electric node star flashes at each chained target
     for (let i = 0; i < points.length; i++) {
       const pt = points[i];
       this.emitParticle({
-        texture: this.atlas.star,
+        texture: this.atlas.ciyingSpark,
         x: pt.x,
         y: pt.y,
         vx: 0,
@@ -1494,7 +1819,7 @@ export class VfxEngine {
     }
   }
 
-  /** Falling blazing meteor with comet tail, rotating runic target ring & molten ground-crack impact */
+  /** Falling blazing meteor (`耀阳流星火雨`) */
   spawnMeteor(x: number, y: number, radius: number, color = 0xff5a1f): void {
     const m = this.meteorPool.acquire();
     if (!m) {
@@ -1547,18 +1872,17 @@ export class VfxEngine {
     m.innerRing.alpha = 0.65;
   }
 
-  /** Expanding icy frost ring + crystalline rune halo & star shard burst */
+  /** Expanding icy frost ring (`寒冰咆哮冰环`) */
   spawnFrostNova(x: number, y: number, radius: number): void {
     const targetScale = (Math.max(52, radius) * 2.15) / 112;
 
-    // Ground expanding ice shockwave + ornate runeRing (uniform circular scale so rotation never tumbles)
     this.emitParticle({
       texture: this.atlas.ringGlow,
       x,
       y,
       vx: 0,
       vy: 0,
-      color: 0x38bdf8,
+      color: 0x00e5ff,
       lifetime: 0.42,
       startScaleX: 0.25,
       endScaleX: targetScale,
@@ -1602,12 +1926,12 @@ export class VfxEngine {
       const a = (i / shards) * Math.PI * 2 + randRange(-0.18, 0.18);
       const spd = randRange(radius * 1.4, radius * 2.6);
       this.emitParticle({
-        texture: i % 2 === 0 ? this.atlas.star : this.atlas.spark,
+        texture: i % 2 === 0 ? this.atlas.ciyingSpark : this.atlas.spark,
         x,
         y,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        color: i % 3 === 0 ? 0xffffff : 0x7dd3fc,
+        color: i % 3 === 0 ? 0xffffff : 0x00f0ff,
         lifetime: randRange(0.28, 0.48),
         startScaleX: i % 2 === 0 ? 0.4 : 0.5,
         startScaleY: i % 2 === 0 ? 0.4 : 0.24,
@@ -1621,13 +1945,12 @@ export class VfxEngine {
     }
   }
 
-  /** Fiery / arcane AOE explosion with core star flash, molten cracks, shockwave ring & radial ember eruption */
+  /** Fiery / arcane AOE explosion */
   spawnExplosion(x: number, y: number, radius: number, color: number): void {
     const scale = (Math.max(44, radius) * 2.15) / 116;
     const outerCol = deriveHotOuterColor(color);
     const hotMid = deriveHotMidColor(color);
 
-    // Scorched molten ground-crack decal on heavy explosions (uniform circular scale with random orientation)
     if (radius >= 65) {
       const crackScale = (radius * 1.95) / 138;
       this.emitParticle({
@@ -1647,9 +1970,8 @@ export class VfxEngine {
       });
     }
 
-    // Incandescent core flash star
     this.emitParticle({
-      texture: this.atlas.star,
+      texture: this.atlas.ciyingSpark,
       x,
       y,
       vx: 0,
@@ -1664,7 +1986,6 @@ export class VfxEngine {
       priority: 'epic',
     });
 
-    // Bright hot center bloom
     this.emitParticle({
       texture: this.atlas.softGlow,
       x,
@@ -1679,7 +2000,6 @@ export class VfxEngine {
       priority: 'epic',
     });
 
-    // Saturated molten outer fire/energy bloom
     this.emitParticle({
       texture: this.atlas.softGlow,
       x,
@@ -1694,7 +2014,6 @@ export class VfxEngine {
       priority: 'epic',
     });
 
-    // Expanding shockwave ring (2.5D flattened on ground)
     this.emitParticle({
       texture: this.atlas.ringGlow,
       x,
@@ -1717,7 +2036,8 @@ export class VfxEngine {
       const a = randRange(0, Math.PI * 2);
       const spd = randRange(radius * 1.25, radius * 3.15);
       const mod = i % 4;
-      const tex = mod === 0 ? this.atlas.star : mod === 1 ? this.atlas.ember : this.atlas.spark;
+      const tex =
+        mod === 0 ? this.atlas.ciyingSpark : mod === 1 ? this.atlas.ember : this.atlas.spark;
       this.emitParticle({
         texture: tex,
         x,
@@ -1756,7 +2076,7 @@ export class VfxEngine {
         scaleY = 0.22;
         break;
       case 'plasma':
-        color = 0x00f5ff;
+        color = 0x00f0ff;
         tex = this.atlas.ringGlow;
         scaleX = 0.28;
         scaleY = 0.18;
@@ -1774,10 +2094,10 @@ export class VfxEngine {
         scaleY = 0.22;
         break;
       case 'gold':
-        color = 0xfbbf24;
-        tex = this.atlas.star;
-        scaleX = 0.3;
-        scaleY = 0.3;
+        color = 0xffd700;
+        tex = this.atlas.ciyingSpark;
+        scaleX = 0.32;
+        scaleY = 0.32;
         break;
     }
 
@@ -1799,7 +2119,10 @@ export class VfxEngine {
     });
   }
 
-  /** Spawns a pooled floating combat damage/status/heal number with bold gilded-gold crit typography */
+  /**
+   * Spawns a pooled Hyper-Mir Million-Scale combat popup (`48,600` / `999,888!!` / `2.68M!`)
+   * with gold-outlined crits, magenta-gold mega-crits, and zero per-frame `TextStyle` allocation!
+   */
   spawnDamageNumber(
     x: number,
     y: number,
@@ -1808,30 +2131,34 @@ export class VfxEngine {
     color: number,
     scale = 1,
   ): void {
-    if (this.damageTextPool.activeCount >= this.budget.maxDamageNumbers && this.damageTextPool.activeCount > 0) {
+    if (
+      this.damageTextPool.activeCount >= this.budget.maxDamageNumbers &&
+      this.damageTextPool.activeCount > 0
+    ) {
       this.damageTextPool.releaseAt(0);
     }
     const item = this.damageTextPool.acquire();
     if (!item) return;
 
+    const formattedText = formatHyperMirDamageText(text, kind);
     const isMegaCrit = kind === 'mega_crit';
     const isCrit = kind === 'crit' || isMegaCrit;
 
-    // Upgrade crit & mega-crit popups to razor-crisp dark-outlined gilded-gold impact typography (Proposal 1!)
-    const effectiveColor = isMegaCrit ? 0xffe066 : kind === 'crit' ? 0xffcf40 : color;
+    // Gold-outlined radiant yellow-gold for crits; incandescent imperial gold with magenta stroke for mega-crits!
+    const effectiveColor = isMegaCrit ? 0xfff078 : kind === 'crit' ? 0xffd84d : color;
     const fontSize = isMegaCrit
-      ? 26
+      ? 28
       : kind === 'crit'
-        ? 22
+        ? 23
         : kind === 'status'
           ? 16
           : kind === 'gold' || kind === 'heal'
             ? 17
             : 18;
 
-    if (item.lastText !== text) {
-      item.node.text = text;
-      item.lastText = text;
+    if (item.lastText !== formattedText) {
+      item.node.text = formattedText;
+      item.lastText = formattedText;
     }
     if (item.lastColor !== effectiveColor || item.lastKind !== kind) {
       item.node.style.fill = effectiveColor;
@@ -1850,23 +2177,23 @@ export class VfxEngine {
       item.lastKind = kind;
     }
 
-    item.x = x + randRange(-14, 14);
+    item.x = x + randRange(-15, 15);
     item.y = y + randRange(-10, 4);
-    item.vx = randRange(-24, 24);
+    item.vx = randRange(-26, 26);
     item.vy = isMegaCrit
-      ? randRange(-118, -94)
+      ? randRange(-124, -98)
       : isCrit
-        ? randRange(-104, -80)
+        ? randRange(-108, -82)
         : kind === 'heal' || kind === 'gold'
-          ? -56
-          : randRange(-78, -54);
+          ? -58
+          : randRange(-80, -56);
     item.age = 0;
-    item.lifetime = isMegaCrit ? 0.96 : isCrit ? 0.84 : 0.68;
-    const clampedCaller = clamp(scale, 0.78, 1.15);
+    item.lifetime = isMegaCrit ? 0.98 : isCrit ? 0.86 : 0.68;
+    const clampedCaller = clamp(scale, 0.78, 1.2);
     item.baseScale = clamp(
-      clampedCaller * (isMegaCrit ? 1.05 : isCrit ? 1.0 : 0.94),
+      clampedCaller * (isMegaCrit ? 1.08 : isCrit ? 1.02 : 0.94),
       0.78,
-      1.15,
+      1.22,
     );
     item.isCrit = isCrit;
     item.isMegaCrit = isMegaCrit;
@@ -1876,20 +2203,20 @@ export class VfxEngine {
     item.node.alpha = 1;
     item.node.visible = true;
 
-    // Subtle crisp star glint behind mega-crit numbers
+    // Crisp Ciying prismatic diamond flash behind mega-crit numbers!
     if (isMegaCrit && this.budget.enableSecondaryGlow) {
       this.emitParticle({
-        texture: this.atlas.star,
+        texture: this.atlas.ciyingSpark,
         x: item.x,
         y: item.y,
         vx: 0,
-        vy: -20,
-        color: 0xffd15c,
-        lifetime: 0.18,
-        startScaleX: 0.44,
+        vy: -22,
+        color: 0xff2e93,
+        lifetime: 0.2,
+        startScaleX: 0.54,
         endScaleX: 0.08,
-        startAlpha: 0.72,
-        rotationSpeed: 3.6,
+        startAlpha: 0.82,
+        rotationSpeed: 4.2,
       });
     }
   }
@@ -1930,8 +2257,7 @@ export class VfxEngine {
         node.outerGlow.position.set(radius * 0.04, 0);
         node.outerGlow.scale.set(glowScale * 0.92, glowScale * 1.6);
       } else {
-        const glowScale =
-          style === 'fireball' ? (radius * 2.95) / 80 : (radius * 2.35) / 96;
+        const glowScale = style === 'fireball' ? (radius * 2.95) / 80 : (radius * 2.35) / 96;
         node.glow.position.set(0, 0);
         node.glow.scale.set(glowScale);
         node.outerGlow.position.set(style === 'fireball' ? -radius * 0.35 : 0, 0);
@@ -1975,7 +2301,7 @@ export class VfxEngine {
             vy: -Math.sin(p.angle) * 42 + randRange(-22, 22),
             color: isFire ? deriveHotMidColor(p.color) : p.color,
             lifetime: isFire ? 0.22 : 0.19,
-            startScaleX: isFire ? 0.34 : 0.34,
+            startScaleX: 0.34,
             startScaleY: isFire ? 0.26 : 0.16,
             endScaleX: 0.03,
             endScaleY: 0.03,
@@ -1987,7 +2313,6 @@ export class VfxEngine {
       }
     }
 
-    // Recycle projectiles no longer present in simulation
     for (const [id, node] of this.activeProjectilesById) {
       if (!this.syncedIdsScratch.has(id)) {
         this.activeProjectilesById.delete(id);
@@ -1996,7 +2321,7 @@ export class VfxEngine {
     }
   }
 
-  /** Renders orbiting glowing mini-swords (e.g. `orbit_swords` affix / Astral Saber 5pc) */
+  /** Renders orbiting glowing mini-swords (`十彩护体飞剑`) */
   syncOrbitSwords(swords: readonly OrbitSwordVisualData[]): void {
     const count = Math.min(swords.length, MAX_ORBIT_SWORD_NODES);
     for (let i = 0; i < count; i++) {
@@ -2016,7 +2341,7 @@ export class VfxEngine {
     }
   }
 
-  /** Brief additive screen-edge vignette flash for Red/DarkGold epic drops */
+  /** Brief additive screen-edge vignette flash for T6 `耀阳至尊` / T7 `开天十彩` drops */
   spawnEpicDropFlash(color: number): void {
     if (!this.budget.enableScreenFlash) return;
     this.flashDuration = 0.26;
@@ -2027,7 +2352,7 @@ export class VfxEngine {
     }
   }
 
-  /** Launches a dedicated multi-second pooled Awakening Ultimate spectacle for any of the 6 Dark Gold Sets */
+  /** Launches multi-second pooled Awakening Ultimate spectacle (`SPACE 十彩合击`) */
   spawnSetAwakeningVfx(
     setId: DarkGoldSetId,
     x: number,
@@ -2037,7 +2362,7 @@ export class VfxEngine {
     roomH = 860,
   ): void {
     const meta = DARKGOLD_SET_META[setId];
-    this.spawnAwakeningBurst(x, y, meta.themeColor);
+    this.spawnAwakeningBurst(x, y, setId === 'dragon_sovereign' ? 0xffd700 : meta.themeColor);
 
     this.activeUltimate = {
       setId,
@@ -2065,7 +2390,6 @@ export class VfxEngine {
     }
   }
 
-  /** Optional per-frame hero anchor sync so Dragon Sovereign breath cone & seals follow the player smoothly */
   updateAwakeningAnchor(x: number, y: number, angleRad: number): void {
     if (!this.activeUltimate) return;
     this.activeUltimate.x = x;
@@ -2073,26 +2397,19 @@ export class VfxEngine {
     this.activeUltimate.angleRad = angleRad;
   }
 
-  /**
-   * Renders Stage 1–4 Dragon Companion breath attack VFX:
-   * - Stage 1: fiery baby fireball stream with incandescent white-gold core + embers
-   * - Stage 2: 48° multi-layered sweeping flame cone
-   * - Stage 3: piercing crimson-gold dragon flame lance beam + muzzle shockwave
-   * - Stage 4: astral prism-gold cosmic dragon beam + runic muzzle starburst nova
-   */
+  /** Stage 1–4 Mir Divine Beast companion breath attack VFX */
   spawnDragonBreath(x: number, y: number, angleRad: number, stage: DragonStage): void {
     const ca = Math.cos(angleRad);
     const sa = Math.sin(angleRad);
 
     if (stage === 1) {
-      // Adorable golden-orange baby dragon fire stream (matches Proposal 1 companion breath!)
       this.emitParticle({
         texture: this.atlas.softGlow,
         x: x + ca * 18,
         y: y + sa * 18,
         vx: ca * 265,
         vy: sa * 265,
-        color: 0xff5a1f,
+        color: 0x38bdf8,
         lifetime: 0.34,
         startScaleX: 0.56,
         endScaleX: 0.16,
@@ -2122,7 +2439,7 @@ export class VfxEngine {
           y: y + sa * 14,
           vx: Math.cos(a) * spd,
           vy: Math.sin(a) * spd,
-          color: i % 3 === 0 ? 0xfff8cc : i % 3 === 1 ? 0xfbbf24 : 0xff5a1f,
+          color: i % 3 === 0 ? 0xffffff : i % 3 === 1 ? 0x00f0ff : 0xfbbf24,
           lifetime: 0.3,
           startScaleX: 0.44,
           startScaleY: 0.24,
@@ -2141,14 +2458,18 @@ export class VfxEngine {
       const g = beam.gfx;
       g.clear();
       g.blendMode = 'add';
-      const len = stage === 2 ? 195 : stage === 3 ? 285 : 340;
-      const spread = stage === 2 ? 0.34 : stage === 3 ? 0.15 : 0.17;
-      // Luminous golden-starlight & astral flame palette (soft feathered additive plume, never a solid polygon!)
-      const deepColor = stage === 4 ? 0xf59e0b : stage === 3 ? 0xb91c1c : 0xea3c12;
-      const outerColor = stage === 4 ? 0x38bdf8 : stage === 3 ? 0xff4d1a : 0xf97316;
-      const midColor = stage === 4 ? 0xfde047 : 0xfbbf24;
+      const len = stage === 2 ? 195 : stage === 3 ? 285 : 345;
+      const spread = stage === 2 ? 0.34 : stage === 3 ? 0.15 : 0.18;
+      const deepColor = stage === 4 ? 0xff2e93 : stage === 3 ? 0x7e22ce : 0xea3c12;
+      const outerColor = stage === 4 ? 0x00f0ff : stage === 3 ? 0xc084fc : 0xf97316;
+      const midColor = stage === 4 ? 0xffd700 : 0xfbbf24;
 
-      const drawSoftPlume = (coneLen: number, halfSpread: number, fillCol: number, alpha: number) => {
+      const drawSoftPlume = (
+        coneLen: number,
+        halfSpread: number,
+        fillCol: number,
+        alpha: number,
+      ) => {
         const halfW = Math.tan(halfSpread) * coneLen;
         const midX = coneLen * 0.58;
         const midW = halfW * 0.78;
@@ -2160,39 +2481,43 @@ export class VfxEngine {
           .fill({ color: fillCol, alpha });
       };
 
-      drawSoftPlume(len * 1.02, spread * 1.32, deepColor, 0.16);
-      drawSoftPlume(len * 0.98, spread * 0.96, outerColor, stage === 4 ? 0.24 : 0.32);
-      drawSoftPlume(len * 0.9, spread * 0.58, midColor, 0.44);
-      drawSoftPlume(len * 0.76, spread * 0.24, 0xfff8dc, 0.58);
+      drawSoftPlume(len * 1.02, spread * 1.32, deepColor, 0.2);
+      drawSoftPlume(len * 0.98, spread * 0.96, outerColor, stage === 4 ? 0.28 : 0.32);
+      drawSoftPlume(len * 0.9, spread * 0.58, midColor, 0.48);
+      drawSoftPlume(len * 0.76, spread * 0.24, 0xfff8dc, 0.64);
 
       beam.container.position.set(x, y);
       beam.container.rotation = angleRad;
       beam.container.visible = true;
       beam.originGlow.tint = midColor;
-      beam.originGlow.scale.set(stage === 4 ? 0.92 : 0.7);
-      beam.originGlow.alpha = 0.74;
+      beam.originGlow.scale.set(stage === 4 ? 0.96 : 0.7);
+      beam.originGlow.alpha = 0.78;
       beam.age = 0;
-      beam.lifetime = stage === 4 ? 0.42 : stage === 3 ? 0.36 : 0.32;
-      beam.startAlpha = 0.92;
+      beam.lifetime = stage === 4 ? 0.44 : stage === 3 ? 0.36 : 0.32;
+      beam.startAlpha = 0.94;
     }
 
-    // Billowing luminous softGlow fire/starlight puffs along the breath stream for organic volume
     const plumeSteps = stage === 4 ? 5 : 4;
-    const plumeLen = stage === 2 ? 165 : stage === 3 ? 240 : 290;
+    const plumeLen = stage === 2 ? 165 : stage === 3 ? 240 : 295;
     for (let p = 0; p < plumeSteps; p++) {
       const frac = (p + 0.4) / plumeSteps;
       const dist = 24 + frac * plumeLen * 0.65;
-      const jitter = randRange(-0.14, 0.14);
-      const a = angleRad + jitter;
+      const a = angleRad + randRange(-0.14, 0.14);
       const spd = randRange(150, 260) * (1 - frac * 0.35);
       const col =
         stage === 4
-          ? p % 2 === 0
-            ? 0xfde047
-            : 0x38bdf8
-          : p % 2 === 0
-            ? 0xff6b2c
-            : 0xfbbf24;
+          ? p % 3 === 0
+            ? 0xffd700
+            : p % 3 === 1
+              ? 0xff2e93
+              : 0x00f0ff
+          : stage === 3
+            ? p % 2 === 0
+              ? 0xc084fc
+              : 0xfde047
+            : p % 2 === 0
+              ? 0xff6b2c
+              : 0xfbbf24;
       this.emitParticle({
         texture: this.atlas.softGlow,
         x: x + Math.cos(a) * dist,
@@ -2216,17 +2541,17 @@ export class VfxEngine {
       const col =
         stage === 4
           ? i % 3 === 0
-            ? 0xfde047
+            ? 0xffd700
             : i % 3 === 1
-              ? 0x7dd3fc
-              : 0xfff8dc
+              ? 0x00f0ff
+              : 0xff2e93
           : i % 3 === 0
             ? 0xfff8cc
             : i % 3 === 1
               ? 0xfbbf24
               : 0xff4d1a;
       const isStar = stage === 4 && i % 3 === 0;
-      const tex = isStar ? this.atlas.star : i % 2 === 0 ? this.atlas.ember : this.atlas.spark;
+      const tex = isStar ? this.atlas.ciyingSpark : i % 2 === 0 ? this.atlas.ember : this.atlas.spark;
       this.emitParticle({
         texture: tex,
         x: x + ca * 16,
@@ -2247,20 +2572,19 @@ export class VfxEngine {
       });
     }
 
-    // Stage 3/4 bonus muzzle ring / starlight burst!
     if (stage >= 3) {
       this.emitParticle({
-        texture: stage === 4 ? this.atlas.star : this.atlas.ringGlow,
+        texture: stage === 4 ? this.atlas.ciyingSpark : this.atlas.ringGlow,
         x: x + ca * 24,
         y: y + sa * 24,
         vx: 0,
         vy: 0,
-        color: stage === 4 ? 0xfde047 : 0xfbbf24,
+        color: stage === 4 ? 0xffd700 : 0xc084fc,
         lifetime: 0.34,
-        startScaleX: stage === 4 ? 0.88 : 0.2,
+        startScaleX: stage === 4 ? 0.92 : 0.2,
         endScaleX: stage === 4 ? 0.18 : 0.95,
-        startAlpha: 0.85,
-        rotationSpeed: stage === 4 ? 3.5 : 0,
+        startAlpha: 0.88,
+        rotationSpeed: stage === 4 ? 3.8 : 0,
         priority: 'epic',
       });
     }
@@ -2268,7 +2592,7 @@ export class VfxEngine {
 
   /** Celebratory golden treasure chest opening sparkle burst */
   spawnChestOpenBurst(x: number, y: number): void {
-    this.spawnEpicDropFlash(0xfbbf24);
+    this.spawnEpicDropFlash(0xffd700);
 
     this.emitParticle({
       texture: this.atlas.runeRing,
@@ -2276,7 +2600,7 @@ export class VfxEngine {
       y,
       vx: 0,
       vy: 0,
-      color: 0xfbbf24,
+      color: 0xffd700,
       lifetime: 0.54,
       startScaleX: 0.24,
       endScaleX: 2.1,
@@ -2305,12 +2629,12 @@ export class VfxEngine {
       const a = randRange(-Math.PI * 0.92, -Math.PI * 0.08);
       const spd = randRange(135, 330);
       this.emitParticle({
-        texture: i % 2 === 0 ? this.atlas.star : this.atlas.ember,
+        texture: i % 2 === 0 ? this.atlas.ciyingSpark : this.atlas.ember,
         x: x + randRange(-14, 14),
         y: y - 10,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd - 45,
-        color: i % 3 === 0 ? 0xffffff : 0xfde047,
+        color: i % 4 === 0 ? 0xff2e93 : i % 4 === 1 ? 0x00f0ff : 0xfde047,
         lifetime: randRange(0.42, 0.74),
         startScaleX: i % 2 === 0 ? 0.5 : 0.48,
         startScaleY: i % 2 === 0 ? 0.5 : 0.28,
@@ -2326,11 +2650,10 @@ export class VfxEngine {
     }
   }
 
-  /** Celebratory golden-prism evolution burst when Dragon Companion advances a stage */
+  /** Celebratory golden-prism evolution burst when Divine Beast advances a stage */
   spawnEvolutionBurst(x: number, y: number): void {
-    this.spawnEpicDropFlash(0xfbbf24);
+    this.spawnEpicDropFlash(0xffd700);
 
-    // Rising radiant golden pillar flash
     this.emitParticle({
       texture: this.atlas.beamGrad,
       x,
@@ -2347,8 +2670,7 @@ export class VfxEngine {
       priority: 'epic',
     });
 
-    // Triple expanding concentric evolution rings (uniform circular scale so runeRing never tumbles)
-    const ringColors = [0xffffff, 0xfbbf24, 0x38bdf8];
+    const ringColors = [0xff2e93, 0xffd700, 0x00f0ff];
     for (let i = 0; i < ringColors.length; i++) {
       this.emitParticle({
         texture: i === 1 ? this.atlas.runeRing : this.atlas.ringGlow,
@@ -2367,18 +2689,17 @@ export class VfxEngine {
       });
     }
 
-    // Celebratory star fountain
     const count = Math.max(12, Math.round(24 * Math.max(0.65, this.budget.particleSpawnScale)));
     for (let i = 0; i < count; i++) {
       const a = (i / count) * TWO_PI;
       const spd = randRange(125, 330);
       this.emitParticle({
-        texture: i % 2 === 0 ? this.atlas.star : this.atlas.spark,
+        texture: i % 2 === 0 ? this.atlas.ciyingSpark : this.atlas.spark,
         x,
         y: y - 20,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd - 68,
-        color: i % 3 === 0 ? 0x38bdf8 : i % 3 === 1 ? 0xfde047 : 0xffffff,
+        color: i % 3 === 0 ? 0x00f0ff : i % 3 === 1 ? 0xffd700 : 0xff2e93,
         lifetime: randRange(0.45, 0.78),
         startScaleX: i % 2 === 0 ? 0.54 : 0.62,
         startScaleY: i % 2 === 0 ? 0.54 : 0.28,
@@ -2410,30 +2731,30 @@ export class VfxEngine {
     g.rotation = 0;
 
     this.ultimateFloorRing.position.set(0, 0);
-    this.ultimateFloorRing.tint = accent;
+    this.ultimateFloorRing.tint = setId === 'dragon_sovereign' ? 0xffd700 : accent;
     this.ultimateFloorRing.scale.set(2.85);
     this.ultimateFloorRing.rotation = 0;
-    this.ultimateFloorRing.alpha = 0.65;
+    this.ultimateFloorRing.alpha = 0.72;
 
     if (setId === 'dragon_sovereign') {
-      // Grand molten crimson-gold Dragon Sovereign imperial awakening seal
-      g.circle(0, 0, 215).stroke({ color: 0xff4d1a, width: 4.5, alpha: 0.8 });
-      g.circle(0, 0, 172).stroke({ color: 0xfbbf24, width: 2.6, alpha: 0.85 });
-      g.circle(0, 0, 118).stroke({ color: 0xfde047, width: 2.0, alpha: 0.68 });
+      // `开天辟地·十彩灭世斩` Ten-Color Prismatic Imperial Soul-Ring Domain!
+      g.circle(0, 0, 220).stroke({ color: 0xff2e93, width: 4.5, alpha: 0.85 });
+      g.circle(0, 0, 178).stroke({ color: 0xffd700, width: 3.0, alpha: 0.9 });
+      g.circle(0, 0, 126).stroke({ color: 0x00f0ff, width: 2.4, alpha: 0.82 });
+      const rayCols = [0xff2e63, 0xffe600, 0x10f59a, 0x00f0ff, 0xa855f7, 0xff2e93, 0xffd700, 0x38bdf8];
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * TWO_PI;
         const ca = Math.cos(a);
         const sa = Math.sin(a);
         const nx = -sa;
         const ny = ca;
-        g.moveTo(ca * 172 + nx * 12, sa * 172 + ny * 12)
-          .lineTo(ca * 238, sa * 238)
-          .lineTo(ca * 172 - nx * 12, sa * 172 - ny * 12)
+        g.moveTo(ca * 176 + nx * 13, sa * 176 + ny * 13)
+          .lineTo(ca * 244, sa * 244)
+          .lineTo(ca * 176 - nx * 13, sa * 176 - ny * 13)
           .closePath()
-          .fill({ color: i % 2 === 0 ? 0xff4d1a : 0xfbbf24, alpha: 0.42 });
+          .fill({ color: rayCols[i], alpha: 0.52 });
       }
     } else if (setId === 'astral_saber') {
-      // Cyber hexagonal star-grid floor seal!
       g.circle(0, 0, 215).stroke({ color: theme, width: 3.8, alpha: 0.82 });
       g.circle(0, 0, 158).stroke({ color: accent, width: 2.4, alpha: 0.76 });
       for (let i = 0; i < 6; i++) {
@@ -2444,7 +2765,6 @@ export class VfxEngine {
           .stroke({ color: i % 2 === 0 ? theme : accent, width: 2.4, alpha: 0.68 });
       }
     } else if (setId === 'celestial_lotus') {
-      // Blooming celestial jade-gold 8-petal lotus Bagua array
       g.circle(0, 0, 205).stroke({ color: theme, width: 3.4, alpha: 0.78 });
       g.circle(0, 0, 134).stroke({ color: accent, width: 2.2, alpha: 0.78 });
       for (let i = 0; i < 8; i++) {
@@ -2461,7 +2781,6 @@ export class VfxEngine {
           .stroke({ color: i % 2 === 0 ? theme : accent, width: 2.2, alpha: 0.75 });
       }
     } else if (setId === 'abyss_reaper') {
-      // Dark crimson-violet reaper domain circle with sweeping scythe teeth
       g.circle(0, 0, 205).stroke({ color: theme, width: 4.2, alpha: 0.78 });
       g.circle(0, 0, 165).stroke({ color: accent, width: 2.6, alpha: 0.82 });
       for (let i = 0; i < 12; i++) {
@@ -2471,7 +2790,6 @@ export class VfxEngine {
           .stroke({ color: accent, width: 2.8, alpha: 0.7 });
       }
     } else {
-      // Radiant thunder / golden dragon floor ring
       g.circle(0, 0, 185).stroke({ color: theme, width: 3.8, alpha: 0.7 });
       g.circle(0, 0, 128).stroke({ color: accent, width: 2.4, alpha: 0.65 });
       for (let i = 0; i < 8; i++) {
@@ -2491,7 +2809,10 @@ export class VfxEngine {
     const pulse = 0.93 + 0.11 * Math.sin(elapsed * 28);
     const waveA = Math.sin(elapsed * 22) * 16;
     const waveB = Math.cos(elapsed * 19) * 14;
-    const len = 495 * pulse;
+    const len = 500 * pulse;
+
+    const colOuter = sampleCiyingTenColor(elapsed, 0);
+    const colMid = sampleCiyingTenColor(elapsed, 3.5);
 
     const drawRoaringCone = (
       coneLen: number,
@@ -2504,19 +2825,29 @@ export class VfxEngine {
       const midLen = coneLen * 0.56;
       const midW = hw * 0.72;
       g.moveTo(8, -12)
-        .quadraticCurveTo(midLen, -midW + waveA * rippleAmp, coneLen, -hw * 0.58 - waveB * rippleAmp)
-        .quadraticCurveTo(coneLen * 1.09, waveA * rippleAmp * 0.35, coneLen, hw * 0.58 + waveB * rippleAmp)
+        .quadraticCurveTo(
+          midLen,
+          -midW + waveA * rippleAmp,
+          coneLen,
+          -hw * 0.58 - waveB * rippleAmp,
+        )
+        .quadraticCurveTo(
+          coneLen * 1.09,
+          waveA * rippleAmp * 0.35,
+          coneLen,
+          hw * 0.58 + waveB * rippleAmp,
+        )
         .quadraticCurveTo(midLen, midW - waveA * rippleAmp, 8, 12)
         .closePath()
         .fill({ color: col, alpha });
     };
 
-    // 5-layer volumetric crimson -> volcanic orange -> molten gold -> incandescent dragon fire breath!
-    drawRoaringCone(len * 1.04, 0.38, 0x991b1b, 0.22, 1.0);
-    drawRoaringCone(len, 0.3, 0xdc2626, 0.32, 0.8);
-    drawRoaringCone(len * 0.96, 0.21, 0xff5a1f, 0.48, 0.55);
-    drawRoaringCone(len * 0.9, 0.12, 0xfbbf24, 0.64, 0.3);
-    drawRoaringCone(len * 0.82, 0.05, 0xfff8dc, 0.76, 0.12);
+    // Ten-Color Prismatic KaiTian Dragon Torrent!
+    drawRoaringCone(len * 1.04, 0.38, colOuter, 0.24, 1.0);
+    drawRoaringCone(len, 0.3, colMid, 0.34, 0.8);
+    drawRoaringCone(len * 0.96, 0.21, 0xff5a1f, 0.46, 0.55);
+    drawRoaringCone(len * 0.9, 0.12, 0xffd700, 0.66, 0.3);
+    drawRoaringCone(len * 0.82, 0.05, 0xfffef0, 0.82, 0.12);
 
     g.position.set(x, y - 20);
     g.rotation = beamAngle;
@@ -2524,15 +2855,15 @@ export class VfxEngine {
     const mx = x + Math.cos(beamAngle) * 28;
     const my = y - 20 + Math.sin(beamAngle) * 28;
     this.dragonBreathGlow.position.set(mx, my);
-    this.dragonBreathGlow.tint = 0xff5a1f;
-    this.dragonBreathGlow.scale.set(1.5 * pulse);
-    this.dragonBreathGlow.alpha = 0.9;
+    this.dragonBreathGlow.tint = colOuter;
+    this.dragonBreathGlow.scale.set(1.55 * pulse);
+    this.dragonBreathGlow.alpha = 0.92;
 
     this.dragonBreathStar.position.set(mx, my);
-    this.dragonBreathStar.tint = 0xfff3b0;
-    this.dragonBreathStar.rotation = elapsed * 7.5;
-    this.dragonBreathStar.scale.set(1.05 * pulse);
-    this.dragonBreathStar.alpha = 0.95;
+    this.dragonBreathStar.tint = 0xffffff;
+    this.dragonBreathStar.rotation = elapsed * 8.0;
+    this.dragonBreathStar.scale.set(1.12 * pulse);
+    this.dragonBreathStar.alpha = 0.98;
   }
 
   private spawnSkySwordStrike(
@@ -2559,29 +2890,26 @@ export class VfxEngine {
 
     const g = s.gfx;
     g.clear();
-    const len = isLotus ? 62 : 92;
-    const halfW = isLotus ? 6.5 : 10.5;
+    const len = isLotus ? 62 : 94;
+    const halfW = isLotus ? 6.5 : 11;
     const outerCol = deriveHotOuterColor(color);
 
-    // Outer luminous energy envelope
     g.moveTo(len * 0.58, 0)
       .lineTo(len * 0.2, -halfW * 1.45)
       .lineTo(-len * 0.56, -halfW * 0.78)
       .lineTo(-len * 0.56, halfW * 0.78)
       .lineTo(len * 0.2, halfW * 1.45)
       .closePath()
-      .fill({ color: outerCol, alpha: 0.35 });
+      .fill({ color: outerCol, alpha: 0.36 });
 
-    // Giant glowing falling blade pointing along +X
     g.moveTo(len * 0.52, 0)
       .lineTo(len * 0.18, -halfW)
       .lineTo(-len * 0.5, -halfW * 0.55)
       .lineTo(-len * 0.5, halfW * 0.55)
       .lineTo(len * 0.18, halfW)
       .closePath()
-      .fill({ color, alpha: 0.92 });
+      .fill({ color, alpha: 0.94 });
 
-    // Razor incandescent white spine
     g.moveTo(len * 0.48, 0)
       .lineTo(len * 0.16, -halfW * 0.38)
       .lineTo(-len * 0.44, -halfW * 0.2)
@@ -2590,7 +2918,6 @@ export class VfxEngine {
       .closePath()
       .fill({ color: 0xffffff, alpha: 0.99 });
 
-    // Ornate hilt guard (imperial lotus gold / cyber magenta emitter)
     g.poly([
       -len * 0.5,
       -halfW * 1.35,
@@ -2617,7 +2944,13 @@ export class VfxEngine {
     s.glow.alpha = 0.82;
   }
 
-  private spawnCrisscrossLaser(x1: number, y1: number, x2: number, y2: number, color: number): void {
+  private spawnCrisscrossLaser(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    color: number,
+  ): void {
     const beam = this.beamPool.acquire();
     if (!beam) return;
     const dx = x2 - x1;
@@ -2641,9 +2974,8 @@ export class VfxEngine {
     beam.lifetime = 0.3;
     beam.startAlpha = 1;
 
-    // Crisp neon star flares at laser endpoints
     this.emitParticle({
-      texture: this.atlas.star,
+      texture: this.atlas.ciyingSpark,
       x: x1,
       y: y1,
       vx: 0,
@@ -2657,7 +2989,7 @@ export class VfxEngine {
       priority: 'epic',
     });
     this.emitParticle({
-      texture: this.atlas.star,
+      texture: this.atlas.ciyingSpark,
       x: x2,
       y: y2,
       vx: 0,
@@ -2690,14 +3022,16 @@ export class VfxEngine {
     const spreadX = Math.min(340, u.roomW * 0.28);
     const spreadY = Math.min(220, u.roomH * 0.28);
 
-    // Animate persistent floor seal & counter-rotating runic ring flat inside isometric pivot
     this.ultimateFloorPivot.position.set(u.x, u.y);
     this.ultimateFloorGfx.rotation +=
-      step * (u.setId === 'astral_saber' ? 0.58 : u.setId === 'celestial_lotus' ? -0.78 : 0.38);
-    this.ultimateFloorGfx.alpha = fadeOut * (0.58 + 0.22 * Math.sin(u.elapsed * 6));
+      step * (u.setId === 'astral_saber' ? 0.58 : u.setId === 'celestial_lotus' ? -0.78 : 0.45);
+    this.ultimateFloorGfx.alpha = fadeOut * (0.62 + 0.22 * Math.sin(u.elapsed * 6));
 
-    this.ultimateFloorRing.rotation -= step * 0.42;
-    this.ultimateFloorRing.alpha = fadeOut * (0.48 + 0.18 * Math.cos(u.elapsed * 5));
+    if (u.setId === 'dragon_sovereign') {
+      this.ultimateFloorRing.tint = sampleCiyingTenColor(u.elapsed, 2.0);
+    }
+    this.ultimateFloorRing.rotation -= step * 0.48;
+    this.ultimateFloorRing.alpha = fadeOut * (0.55 + 0.2 * Math.cos(u.elapsed * 5));
 
     u.waveTimer -= step;
     u.secondaryTimer -= step;
@@ -2706,53 +3040,62 @@ export class VfxEngine {
       case 'dragon_sovereign': {
         this.redrawDragonSovereignCone(u.x, u.y, u.angleRad, u.elapsed);
         this.dragonBreathGfx.alpha = fadeOut;
-        this.dragonBreathGlow.alpha = fadeOut * 0.9;
-        this.dragonBreathStar.alpha = fadeOut * 0.95;
+        this.dragonBreathGlow.alpha = fadeOut * 0.92;
+        this.dragonBreathStar.alpha = fadeOut * 0.96;
 
         const beamAngle = u.angleRad + Math.sin(u.elapsed * 4.2) * 0.25;
-        // Roaring ember + flame waves streaming down the dragon breath cone
         if (u.waveTimer <= 0) {
-          u.waveTimer = 0.055;
+          u.waveTimer = 0.06;
           const sparks = Math.max(3, Math.round(5 * this.budget.particleSpawnScale));
           for (let i = 0; i < sparks; i++) {
             const a = beamAngle + randRange(-0.26, 0.26);
             const spd = randRange(390, 720);
             const mod = i % 3;
+            const prismCol = sampleCiyingTenColor(u.elapsed, i * 3.1);
             this.emitParticle({
               texture:
-                mod === 0 ? this.atlas.softGlow : mod === 1 ? this.atlas.ember : this.atlas.spark,
+                mod === 0
+                  ? this.atlas.softGlow
+                  : mod === 1
+                    ? this.atlas.ciyingSpark
+                    : this.atlas.spark,
               x: u.x + Math.cos(beamAngle) * 28,
               y: u.y - 20 + Math.sin(beamAngle) * 28,
               vx: Math.cos(a) * spd,
               vy: Math.sin(a) * spd,
-              color: mod === 0 ? 0xff4d1a : mod === 1 ? 0xfbbf24 : 0xfff5cc,
-              lifetime: randRange(0.28, 0.54),
-              startScaleX: mod === 0 ? 0.6 : mod === 1 ? 0.56 : 0.76,
-              startScaleY: mod === 0 ? 0.6 : mod === 1 ? 0.38 : 0.3,
+              color: mod === 1 ? 0xffd700 : prismCol,
+              lifetime: randRange(0.28, 0.52),
+              startScaleX: mod === 0 ? 0.6 : mod === 1 ? 0.52 : 0.76,
+              startScaleY: mod === 0 ? 0.6 : mod === 1 ? 0.52 : 0.3,
               endScaleX: 0.08,
               endScaleY: 0.08,
               startAlpha: 0.95 * fadeOut,
               drag: 1.5,
-              orientToVelocity: mod !== 0,
+              rotationSpeed: mod === 1 ? 6.5 : 0,
+              orientToVelocity: mod === 2,
               priority: 'epic',
             });
           }
         }
 
-        // Ground lava blasts erupting along the scorching breath path!
+        // Periodic Ten-Color KaiTian Cleave Waves + Molten Pillar Eruptions!
         if (u.secondaryTimer <= 0) {
           u.secondaryTimer = 0.26;
           const dist = randRange(130, 420);
-          const scatter = randRange(-0.18, 0.18);
+          const scatter = randRange(-0.2, 0.2);
           const bx = clamp(u.x + Math.cos(beamAngle + scatter) * dist, 75, u.roomW - 75);
           const by = clamp(u.y + Math.sin(beamAngle + scatter) * dist, 75, u.roomH - 75);
+          const colBurst = sampleCiyingTenColor(u.elapsed, 4.5);
+
+          this.spawnSlashArc(u.x, u.y, beamAngle + scatter * 0.5, 165, 195, 0xffd700, 28, false);
+
           this.emitParticle({
             texture: this.atlas.impactCrack,
             x: bx,
             y: by,
             vx: 0,
             vy: 0,
-            color: 0xff5a1f,
+            color: colBurst,
             lifetime: 0.62,
             startScaleX: 0.68,
             endScaleX: 0.98,
@@ -2767,7 +3110,7 @@ export class VfxEngine {
             y: by,
             vx: 0,
             vy: 0,
-            color: 0xfbbf24,
+            color: 0xffd700,
             lifetime: 0.38,
             startScaleX: 0.22,
             startScaleY: 0.16,
@@ -2777,25 +3120,6 @@ export class VfxEngine {
             onGround: true,
             priority: 'epic',
           });
-          for (let e = 0; e < 3; e++) {
-            this.emitParticle({
-              texture: this.atlas.ember,
-              x: bx + randRange(-14, 14),
-              y: by,
-              vx: randRange(-65, 65),
-              vy: randRange(-190, -95),
-              color: e === 0 ? 0xfff5cc : 0xff6b2c,
-              lifetime: 0.42,
-              startScaleX: 0.42,
-              startScaleY: 0.3,
-              endScaleX: 0.05,
-              endScaleY: 0.05,
-              startAlpha: 0.95 * fadeOut,
-              gravity: 240,
-              orientToVelocity: true,
-              priority: 'epic',
-            });
-          }
         }
         break;
       }
@@ -2805,12 +3129,12 @@ export class VfxEngine {
           u.waveTimer = 0.15;
           const tx = clamp(u.x + randRange(-spreadX, spreadX), 80, u.roomW - 80);
           const ty = clamp(u.y + randRange(-spreadY, spreadY), 80, u.roomH - 80);
-          const isCyan = Math.random() > 0.42;
+          const isGold = Math.random() > 0.42;
           this.spawnSkySwordStrike(
             tx,
             ty,
-            isCyan ? 0x00f5ff : 0xc026d3,
-            isCyan ? 0xc026d3 : 0x00f5ff,
+            isGold ? 0xffd700 : 0xff2e63,
+            isGold ? 0x00f0ff : 0xffd700,
             false,
           );
         }
@@ -2819,7 +3143,7 @@ export class VfxEngine {
           const a = randRange(0, TWO_PI);
           const cx = clamp(u.x + randRange(-165, 165), 120, u.roomW - 120);
           const cy = clamp(u.y + randRange(-115, 115), 120, u.roomH - 120);
-          const colA = Math.random() > 0.5 ? 0x00f5ff : 0xe879f9;
+          const colA = Math.random() > 0.5 ? 0xffd700 : 0xff2e93;
           this.spawnCrisscrossLaser(
             cx - Math.cos(a) * 260,
             cy - Math.sin(a) * 260,
@@ -2827,14 +3151,13 @@ export class VfxEngine {
             cy + Math.sin(a) * 260,
             colA,
           );
-          // Cross-slash paired photon beam
           const a2 = a + Math.PI * 0.5 + randRange(-0.22, 0.22);
           this.spawnCrisscrossLaser(
             cx - Math.cos(a2) * 210,
             cy - Math.sin(a2) * 210,
             cx + Math.cos(a2) * 210,
             cy + Math.sin(a2) * 210,
-            colA === 0x00f5ff ? 0xe879f9 : 0x00f5ff,
+            0x00f0ff,
           );
         }
         break;
@@ -2848,21 +3171,20 @@ export class VfxEngine {
           this.spawnSkySwordStrike(
             tx,
             ty,
-            Math.random() > 0.3 ? 0x2dd4bf : 0xfde047,
+            Math.random() > 0.3 ? 0x00f0ff : 0xfde047,
             0xfde047,
             true,
           );
         }
         if (u.secondaryTimer <= 0) {
           u.secondaryTimer = 0.42;
-          // Blooming celestial jade-gold lotus shockwave around hero
           this.emitParticle({
             texture: this.atlas.runeRing,
             x: u.x,
             y: u.y,
             vx: 0,
             vy: 0,
-            color: 0x2dd4bf,
+            color: 0x00f0ff,
             lifetime: 0.55,
             startScaleX: 0.42,
             endScaleX: 2.35,
@@ -2880,7 +3202,7 @@ export class VfxEngine {
           u.waveTimer = 0.16;
           const tx = clamp(u.x + randRange(-spreadX, spreadX), 80, u.roomW - 80);
           const ty = clamp(u.y + randRange(-spreadY, spreadY), 80, u.roomH - 80);
-          const boltCol = Math.random() > 0.45 ? 0x818cf8 : 0xfacc15;
+          const boltCol = Math.random() > 0.45 ? 0xc084fc : 0xfacc15;
           this.spawnChainLightning(
             [
               { x: tx + randRange(-26, 26), y: ty - 350 },
@@ -2926,7 +3248,7 @@ export class VfxEngine {
             y: ty + 8,
             vx: 0,
             vy: 0,
-            color: 0xe0e7ff,
+            color: 0xf3e8ff,
             lifetime: 0.18,
             startScaleX: 0.95,
             startScaleY: 1.55,
@@ -2951,7 +3273,7 @@ export class VfxEngine {
             slashAngle,
             randRange(100, 145),
             175,
-            Math.random() > 0.45 ? 0xf43f5e : 0xa855f7,
+            Math.random() > 0.45 ? 0x10f59a : 0xff2e63,
             26,
             false,
           );
@@ -2960,24 +3282,8 @@ export class VfxEngine {
             ty - Math.sin(slashAngle) * 120,
             tx + Math.cos(slashAngle) * 120,
             ty + Math.sin(slashAngle) * 120,
-            0x9333ea,
+            0x22c55e,
           );
-          this.emitParticle({
-            texture: this.atlas.ember,
-            x: tx + randRange(-18, 18),
-            y: ty + 10,
-            vx: randRange(-25, 25),
-            vy: randRange(-115, -55),
-            color: 0xf43f5e,
-            lifetime: 0.52,
-            startScaleX: 0.46,
-            startScaleY: 0.34,
-            endScaleX: 0.06,
-            endScaleY: 0.06,
-            startAlpha: 0.9,
-            orientToVelocity: true,
-            priority: 'epic',
-          });
         }
         break;
       }
@@ -2994,7 +3300,7 @@ export class VfxEngine {
             y: ty,
             vx: 0,
             vy: 0,
-            color: isGold ? 0xfbbf24 : 0x34d399,
+            color: isGold ? 0xffd700 : 0xff2e93,
             lifetime: 0.45,
             startScaleX: 0.2,
             endScaleX: 1.28,
@@ -3010,7 +3316,7 @@ export class VfxEngine {
               y: ty + 8,
               vx: 0,
               vy: 0,
-              color: isGold ? 0xfde047 : 0x34d399,
+              color: isGold ? 0xfde047 : 0x00f0ff,
               lifetime: 0.28,
               startScaleX: 0.62,
               startScaleY: 1.15,
@@ -3023,12 +3329,12 @@ export class VfxEngine {
           const coins = Math.max(3, Math.round(5 * this.budget.particleSpawnScale));
           for (let i = 0; i < coins; i++) {
             this.emitParticle({
-              texture: i % 2 === 0 ? this.atlas.star : this.atlas.ember,
+              texture: i % 2 === 0 ? this.atlas.ciyingSpark : this.atlas.ember,
               x: tx + randRange(-26, 26),
               y: ty - randRange(165, 260),
               vx: randRange(-40, 40),
               vy: randRange(370, 540),
-              color: i % 3 === 0 ? 0x34d399 : 0xfde047,
+              color: i % 3 === 0 ? 0xff2e93 : 0xffd700,
               lifetime: 0.5,
               startScaleX: 0.46,
               endScaleX: 0.14,
@@ -3047,7 +3353,6 @@ export class VfxEngine {
   spawnAwakeningBurst(x: number, y: number, color: number): void {
     this.spawnEpicDropFlash(color);
 
-    // Double expanding energy shockwaves + ornate runeRing burst (uniform scale so rotation never tumbles)
     this.emitParticle({
       texture: this.atlas.ringGlow,
       x,
@@ -3078,7 +3383,6 @@ export class VfxEngine {
       priority: 'epic',
     });
 
-    // Sky-piercing awakening flash column
     this.emitParticle({
       texture: this.atlas.beamGrad,
       x,
@@ -3095,9 +3399,8 @@ export class VfxEngine {
       priority: 'epic',
     });
 
-    // Blazing core star + halo
     this.emitParticle({
-      texture: this.atlas.star,
+      texture: this.atlas.ciyingSpark,
       x,
       y,
       vx: 0,
@@ -3124,20 +3427,21 @@ export class VfxEngine {
       priority: 'epic',
     });
 
-    // Radial plasma/ember/star nova
     const count = Math.max(14, Math.round(28 * Math.max(0.65, this.budget.particleSpawnScale)));
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2 + randRange(-0.1, 0.1);
       const spd = randRange(190, 450);
       const mod = i % 3;
       const isStar = mod === 0;
+      const burstCol =
+        i % 4 === 0 ? 0xffffff : i % 4 === 1 ? 0xff2e93 : i % 4 === 2 ? 0x00f0ff : color;
       this.emitParticle({
-        texture: isStar ? this.atlas.star : mod === 1 ? this.atlas.ember : this.atlas.spark,
+        texture: isStar ? this.atlas.ciyingSpark : mod === 1 ? this.atlas.ember : this.atlas.spark,
         x,
         y,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        color: i % 4 === 0 ? 0xffffff : color,
+        color: burstCol,
         lifetime: randRange(0.34, 0.64),
         startScaleX: isStar ? 0.58 : 0.74,
         startScaleY: isStar ? 0.58 : 0.34,
@@ -3156,6 +3460,7 @@ export class VfxEngine {
   update(dt: number, budget: VfxBudget, screenW: number, screenH: number): void {
     this.budget = budget;
     const step = clamp(dt, 0, 0.05);
+    this.clockSec += step;
 
     // 1. Update particles
     this.particlePool.updateActive((p) => {
@@ -3187,7 +3492,7 @@ export class VfxEngine {
       return true;
     });
 
-    // 2. Update multi-layered W3 optical-bloom slash arcs, leading tip flares & sparkling arc glints
+    // 2. Update multi-band Ten-Color Ciying slash arcs, chromatic fringes & diamond star glints
     this.slashPool.updateActive((s) => {
       s.age += step;
       if (s.age >= s.lifetime) return false;
@@ -3198,6 +3503,16 @@ export class VfxEngine {
       s.container.scale.set(sc);
       const fadeNorm = t < 0.16 ? 0 : (t - 0.16) / 0.84;
       s.container.alpha = Math.max(0, Math.pow(1 - fadeNorm, 1.45));
+
+      if (s.isPrismatic) {
+        // Live Ten-Color chromatic shimmer across the slash fringes with zero GC!
+        const cA = sampleCiyingTenColor(this.clockSec, s.chromaSeed);
+        const cB = sampleCiyingTenColor(this.clockSec, s.chromaSeed + 4.5);
+        if (s.chromaOuterA.visible) s.chromaOuterA.tint = cA;
+        if (s.chromaInnerA.visible) s.chromaInnerA.tint = cB;
+        if (s.chromaOuterB.visible) s.chromaOuterB.tint = cB;
+        if (s.chromaInnerB.visible) s.chromaInnerB.tint = cA;
+      }
 
       const tipPulse = s.tipBaseScale * (1.24 - t * 0.88);
       s.tipFlareA.scale.set(Math.max(0.08, tipPulse));
@@ -3224,12 +3539,11 @@ export class VfxEngine {
       b.age += step;
       if (b.age >= b.lifetime) return false;
       const t = b.age / b.lifetime;
-      // High-frequency electric flicker before vanishing
       b.gfx.alpha = (1 - t) * (t < 0.35 ? 1 : 0.6 + 0.4 * Math.sin(b.age * 95));
       return true;
     });
 
-    // 4. Update falling meteors + fiery comet trail embers + ground warning runeRing
+    // 4. Update falling meteors
     this.meteorPool.updateActive((m) => {
       m.age += step;
       const t = clamp(m.age / m.fallDuration, 0, 1);
@@ -3243,12 +3557,10 @@ export class VfxEngine {
       m.targetRing.scale.set(ringBase * (0.84 + 0.16 * t));
       m.targetRing.alpha = 0.48 + 0.48 * t;
 
-      // Shrinking anticipation ring converges smoothly on impact!
       const shrink = 1.0 - 0.78 * t;
       m.innerRing.scale.set(ringBase * shrink);
       m.innerRing.alpha = 0.52 + 0.45 * t;
 
-      // Comet ember trail during descent (respecting VfxBudget)
       m.trailTimer += step;
       if (m.trailTimer >= 0.045 && t < 0.94) {
         m.trailTimer = 0;
@@ -3278,7 +3590,7 @@ export class VfxEngine {
       return true;
     });
 
-    // 4b. Update pooled beams (dragon breath & Astral crisscross lasers)
+    // 4b. Update pooled beams
     this.beamPool.updateActive((b) => {
       b.age += step;
       if (b.age >= b.lifetime) return false;
@@ -3288,7 +3600,7 @@ export class VfxEngine {
       return true;
     });
 
-    // 4c. Update sky-falling swords (Astral Saber & Celestial Lotus ultimates)
+    // 4c. Update sky-falling swords
     this.skySwordPool.updateActive((s) => {
       s.age += step;
       const total = s.fallDuration + s.holdDuration;
@@ -3303,7 +3615,6 @@ export class VfxEngine {
         s.container.position.set(s.targetX, s.targetY);
         if (!s.impacted) {
           s.impacted = true;
-          // Blooming lotus shockwave or photon sword impact pillar + runeRing!
           this.emitParticle({
             texture: this.atlas.runeRing,
             x: s.targetX,
@@ -3361,22 +3672,22 @@ export class VfxEngine {
       return true;
     });
 
-    // 4d. Step sustained Dark Gold Set Awakening Ultimate director
+    // 4d. Step sustained Awakening Ultimate director
     this.updateActiveUltimate(step);
 
-    // 5. Update floating damage numbers with punchy impact pop-scale easing
+    // 5. Update floating Hyper-Mir damage numbers
     this.damageTextPool.updateActive((d) => {
       d.age += step;
       if (d.age >= d.lifetime) return false;
       const t = d.age / d.lifetime;
 
-      d.vy += (d.isMegaCrit ? 215 : d.isCrit ? 190 : 120) * step;
+      d.vy += (d.isMegaCrit ? 225 : d.isCrit ? 195 : 122) * step;
       d.vx *= Math.exp(-3.4 * step);
       d.x += d.vx * step;
       d.y += d.vy * step;
       d.node.position.set(d.x, d.y);
 
-      const peakMul = d.isMegaCrit ? 1.16 : d.isCrit ? 1.12 : 1.05;
+      const peakMul = d.isMegaCrit ? 1.2 : d.isCrit ? 1.14 : 1.05;
       const popScale =
         t < 0.18
           ? d.baseScale * (0.48 + (peakMul - 0.48) * easeOutBack(t / 0.18))

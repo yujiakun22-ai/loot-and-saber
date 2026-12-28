@@ -1,7 +1,11 @@
 export {
   ALL_ITEM_TEMPLATES,
+  ARMOR_WING_ITEM_TEMPLATES,
   DARKGOLD_SET_TEMPLATES,
   ITEM_TEMPLATES,
+  SPECIAL_RING_ITEM_TEMPLATES,
+  WEAPON_ITEM_TEMPLATES,
+  computeHyperMirItemBaseStats,
   createStarterInventory,
   createStarterLoadout,
   findItemTemplate,
@@ -24,6 +28,8 @@ export {
 
 export {
   ENHANCEMENT_PCT_PER_LEVEL,
+  HYPER_MIR_GOLD_SCALE,
+  HYPER_MIR_STAT_SCALE,
   calculatePlayerStats,
   createDefaultEnhancements,
   createEmptyLoadout,

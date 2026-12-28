@@ -18,10 +18,26 @@ import type {
 import { clamp } from '../utils/math';
 import { DARKGOLD_SET_DEFINITIONS } from './DarkGoldSets';
 
+/**
+ * Unified Hyper-Mir (`超变十彩刺影`) flat stat multiplier (850x over legacy small values).
+ * Applied symmetrically across hero base stats, gear base/affix flat stats, slot enhancements,
+ * defense mitigation constants, and enemy HP/Atk/Def so TTK stays 100% crisp and balanced
+ * while delivering authentic 万/百万级 Legend of Mir numbers!
+ */
+export const HYPER_MIR_STAT_SCALE = 850;
+
+/** Unified Yuanbao (`元宝`) economy scale (100x over legacy gold values) */
+export const HYPER_MIR_GOLD_SCALE = 100;
+
+/** Calibrates single-item `powerScore` into the same `万/百万` unit as hero `combatPower` */
+const ITEM_POWER_SCORE_CALIBRATION = 0.28;
+
 /** Base naked hero stats before gear and slot enhancements */
-const BASE_HERO_HP = 340;
-const BASE_HERO_ATK = 20;
-const BASE_HERO_DEF = 8;
+const BASE_HERO_HP = 340 * HYPER_MIR_STAT_SCALE; // 289,000
+const BASE_HERO_ATK = 20 * HYPER_MIR_STAT_SCALE; // 17,000
+const BASE_HERO_DEF = 8 * HYPER_MIR_STAT_SCALE; // 6,800
+const ARMOR_MITIGATION_CONSTANT = 260 * HYPER_MIR_STAT_SCALE; // 221,000
+
 const BASE_HERO_CRIT_RATE = 0.08;
 const BASE_HERO_CRIT_DAMAGE = 1.65;
 const BASE_HERO_ATTACK_SPEED = 1.85;
@@ -58,16 +74,17 @@ export function createDefaultEnhancements(): SlotEnhancements {
 }
 
 /**
- * Deterministic gear power heuristic used for green ▲ / red ▼ comparison arrows
- * and one-click "Equip Best" sorting.
+ * Deterministic Hyper-Mir gear power heuristic (`万/百万` scale) used for green ▲ / red ▼
+ * comparison badges and one-click "一键穿戴最强" sorting.
  */
 export function computePowerScore(item: ItemInstance): number {
   const rarityMult = RARITY_CONFIG[item.rarity].statMultiplier;
+  const s = HYPER_MIR_STAT_SCALE;
   let score =
     item.baseAttack * 4.4 +
     item.baseDefense * 2.2 +
     item.baseHp * 0.48 +
-    item.itemLevel * 4.5 * rarityMult;
+    item.itemLevel * 4.5 * s * rarityMult;
 
   if (item.slot === 'weapon') {
     const speedFactor = (item.attackSpeed ?? 1.8) / 1.8;
@@ -77,17 +94,17 @@ export function computePowerScore(item: ItemInstance): number {
   for (let i = 0; i < item.affixes.length; i++) {
     const af = item.affixes[i];
     if (af.kind === 'trigger') {
-      score += (52 + item.itemLevel * 3.8) * rarityMult;
+      score += (52 + item.itemLevel * 3.8) * s * rarityMult;
     } else if (af.statKey) {
       score += evaluateStatAffixWeight(af.statKey, af.value, item.itemLevel);
     }
   }
 
   if (item.setId) {
-    score += 140 + item.itemLevel * 8;
+    score += (140 + item.itemLevel * 8) * s;
   }
 
-  return Math.max(1, Math.round(score));
+  return Math.max(1, Math.round(score * ITEM_POWER_SCORE_CALIBRATION));
 }
 
 function evaluateStatAffixWeight(
@@ -96,35 +113,36 @@ function evaluateStatAffixWeight(
   itemLevel: number,
 ): number {
   const lvlScale = 1 + itemLevel * 0.05;
+  const s = HYPER_MIR_STAT_SCALE;
   switch (key) {
     case 'atkFlat':
       return value * 4.2;
     case 'atkPct':
-      return value * 360 * lvlScale;
+      return value * 360 * s * lvlScale;
     case 'maxHp':
       return value * 0.52;
     case 'armor':
       return value * 2.4;
     case 'critRate':
-      return value * 420 * lvlScale;
+      return value * 420 * s * lvlScale;
     case 'critDmg':
-      return value * 170 * lvlScale;
+      return value * 170 * s * lvlScale;
     case 'attackSpeed':
-      return value * 340 * lvlScale;
+      return value * 340 * s * lvlScale;
     case 'moveSpeed':
-      return value * 165 * lvlScale;
+      return value * 165 * s * lvlScale;
     case 'lifesteal':
-      return value * 460 * lvlScale;
+      return value * 460 * s * lvlScale;
     case 'killHeal':
       return value * 1.4;
     case 'goldFind':
-      return value * 95 * lvlScale;
+      return value * 95 * s * lvlScale;
     case 'magicFind':
-      return value * 180 * lvlScale;
+      return value * 180 * s * lvlScale;
     case 'cdr':
-      return value * 260 * lvlScale;
+      return value * 260 * s * lvlScale;
     case 'damageReduction':
-      return value * 380 * lvlScale;
+      return value * 380 * s * lvlScale;
   }
 }
 
@@ -135,20 +153,25 @@ export function getSlotFlatEnhancementBonus(
   if (level <= 0) {
     return { atk: 0, def: 0, hp: 0 };
   }
+  const s = HYPER_MIR_STAT_SCALE;
   switch (slot) {
     case 'weapon':
-      return { atk: level * 5, def: 0, hp: 0 };
+      return { atk: level * 5 * s, def: 0, hp: 0 };
     case 'offhand':
-      return { atk: level * 2, def: level * 3, hp: level * 18 };
+      return { atk: level * 2 * s, def: level * 3 * s, hp: level * 18 * s };
     case 'helmet':
     case 'armor':
-      return { atk: 0, def: level * 3.5, hp: level * 26 };
+      return { atk: 0, def: Math.round(level * 3.5 * s), hp: level * 26 * s };
     case 'boots':
     case 'wings':
-      return { atk: level * 1.5, def: level * 2.2, hp: level * 16 };
+      return {
+        atk: Math.round(level * 1.5 * s),
+        def: Math.round(level * 2.2 * s),
+        hp: level * 16 * s,
+      };
     case 'ring':
     case 'necklace':
-      return { atk: level * 3, def: level * 1, hp: level * 12 };
+      return { atk: level * 3 * s, def: level * 1 * s, hp: level * 12 * s };
   }
 }
 
@@ -168,7 +191,7 @@ export interface DragonStatBonuses {
 
 /**
  * Fully aggregates hero combat stats from equipped gear, lossless slot enhancements,
- * all 6 Dark Gold set progressive tier bonuses, and 4-stage dragon companion auras.
+ * all 6 Ten-Color Ciying Ultimate Set progressive tier bonuses, and 4-stage Divine Beast auras.
  */
 export function calculatePlayerStats(
   loadout: EquipmentLoadout,
@@ -279,7 +302,7 @@ export function calculatePlayerStats(
     }
   }
 
-  // Evaluate all 6 Dark Gold Epic Set progressive bonuses from DARKGOLD_SET_DEFINITIONS
+  // Evaluate all 6 Ten-Color Ciying Ultimate Set progressive bonuses
   const activeSets: ActiveSetBonus[] = [];
   let setDamageMultiplier = 1.0;
 
@@ -341,9 +364,9 @@ export function calculatePlayerStats(
   const baseRange =
     weapon?.attackRange ?? archetypeMeta?.baseRange ?? BASE_HERO_ATTACK_RANGE;
 
-  const finalMaxHp = Math.max(100, Math.round(flatHp * (1 + hpPct)));
+  const finalMaxHp = Math.max(1000, Math.round(flatHp * (1 + hpPct)));
   const finalDef = Math.max(0, Math.round(flatDef));
-  const armorMitigation = finalDef / (finalDef + 260);
+  const armorMitigation = finalDef / (finalDef + ARMOR_MITIGATION_CONSTANT);
   const finalDamageReduction = clamp(
     1 - (1 - armorMitigation) * (1 - clamp(damageReduction, 0, 0.65)),
     0,

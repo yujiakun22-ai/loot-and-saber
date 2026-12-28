@@ -22,6 +22,17 @@ export {
 } from './RoomGenerator';
 
 export {
+  MIR_HERO_TITLES,
+  computeMirCombatPower,
+  formatHeroEngineDropNotice,
+  formatMirMapLocation,
+  resolveMirHeroTitle,
+  resolveUpgradedDragonPetName,
+  upgradeLegacySaveItem,
+  type MirMapLocationInfo,
+} from './MirPowerAndTitle';
+
+export {
   CombatSimulation,
   type CombatEvent,
   type CombatInput,

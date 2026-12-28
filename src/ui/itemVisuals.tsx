@@ -1,31 +1,165 @@
 import React, { useMemo } from 'react';
-import { RARITY_CONFIG } from '../config/constants';
+import { CHAPTER_CONFIG, RARITY_CONFIG } from '../config/constants';
 import type {
   AffixEffectId,
   DarkGoldSetId,
   EquipSlot,
   ItemInstance,
+  ItemVisualSpec,
   RarityTier,
   RoomType,
+  UiSnapshot,
   WeaponArchetype,
 } from '../types';
 import { getGildedIconDataUrl } from './gildedIconBakery';
 
-/** Fallback descriptions for all 10 visual trigger affixes (DESIGN.md Section 5.2) */
-export const TRIGGER_AFFIX_DESCRIPTIONS: Readonly<Record<AffixEffectId, string>> = {
-  sword_wave: '每第 3 次攻击发射贯穿前方的月牙激光能量波',
-  chain_lightning: '攻击有概率召唤天雷在最多 5 名敌人间连锁弹射',
-  meteor: '暴击时在目标头顶砸落烈焰陨石造成范围灼烧爆炸',
-  frost_nova: '受击或击杀时向外扩散冰环冻结周围敌人并碎冰爆伤',
-  orbit_swords: '身旁常驻发光小剑环绕旋转，自动切割触碰敌人',
-  blood_giant_blade: '击杀叠层使武器尺寸实时放大最高 +45% 并扩大范围',
-  afterimage: '普攻有概率触发金色残影额外再斩一刀',
-  chain_explode: '击杀怪物原地发生连环爆裂，炸伤周围大群目标',
-  greed_hand: '击杀概率喷发双倍金币喷泉并提升暗金掉率',
-  lifesteal: '攻击按造成伤害比例吸血回复生命，站撸割草不掉血',
+/* ============================================================================
+ * Legend of Mir (sf05 2.0第三季 · 十彩刺影 · 开天辟地) Safe Bridge & Number Formatters
+ * ============================================================================ */
+
+export type MirSnapshotBridge = Partial<UiSnapshot> & {
+  combatPower?: number;
+  mapCoordText?: string;
+  heroTitle?: string;
+  playerPos?: { x: number; y: number };
 };
 
-/** Dark Gold set tier descriptions (DESIGN.md Section 6) */
+export type MirVisualSpecBridge = Partial<ItemVisualSpec> & {
+  prismatic?: boolean;
+  ciyingTierName?: string;
+};
+
+/** Authentic Legend of Mir inner-view socket display names */
+export const MIR_SLOT_LABELS: Readonly<Record<EquipSlot, string>> = {
+  helmet: '头盔',
+  armor: '神甲',
+  weapon: '神兵',
+  boots: '战靴',
+  wings: '神翼',
+  offhand: '神盾',
+  necklace: '勋章项链',
+  ring: '特戒',
+};
+
+/** Formats million/ten-million Hyper-Mir numbers into crisp Chinese 万 / 亿 notation (e.g. 1288.5万) */
+export function formatMirWan(value: number, decimals = 1): string {
+  if (!Number.isFinite(value)) return '0';
+  const abs = Math.abs(value);
+  const sign = value < 0 ? '-' : '';
+  if (abs >= 100_000_000) {
+    return `${sign}${(abs / 100_000_000).toFixed(2).replace(/\.?0+$/, '')}亿`;
+  }
+  if (abs >= 10_000) {
+    const wan = abs / 10_000;
+    const digits = wan >= 1000 ? (decimals > 0 ? 1 : 0) : decimals;
+    return `${sign}${wan.toFixed(digits).replace(/\.0+$/, '')}万`;
+  }
+  return `${sign}${Math.round(abs).toLocaleString('en-US')}`;
+}
+
+/** Formats integer combat stats with crisp commas up to 99,999,999 and 亿 above 100M */
+export function formatMirExact(value: number): string {
+  if (!Number.isFinite(value)) return '0';
+  const abs = Math.abs(value);
+  if (abs >= 100_000_000) {
+    return formatMirWan(value, 2);
+  }
+  return `${value < 0 ? '-' : ''}${Math.round(abs).toLocaleString('en-US')}`;
+}
+
+/** Safely reads `snapshot.combatPower` with a balanced Hyper-Mir fallback */
+export function getMirCombatPower(snapshot: UiSnapshot): number {
+  const ext = snapshot as MirSnapshotBridge;
+  if (typeof ext.combatPower === 'number' && Number.isFinite(ext.combatPower) && ext.combatPower > 0) {
+    return Math.round(ext.combatPower);
+  }
+  const { playerStats } = snapshot;
+  const fallback =
+    playerStats.effectiveDps * 12 +
+    playerStats.maxHp * 1.4 +
+    playerStats.defense * 18;
+  return Math.max(1000, Math.round(fallback));
+}
+
+/** Safely reads `snapshot.heroTitle` with authentic sf05 Shanda Crown progression fallback */
+export function getMirHeroTitle(snapshot: UiSnapshot): string {
+  const ext = snapshot as MirSnapshotBridge;
+  if (typeof ext.heroTitle === 'string' && ext.heroTitle.trim().length > 0) {
+    return ext.heroTitle;
+  }
+  const hasKaitian = snapshot.playerStats.activeSets.some(
+    (s) => s.setId === 'dragon_sovereign' && s.equippedCount >= 4,
+  );
+  if (hasKaitian) return '👑皇冠至尊·开天辟地';
+  const power = getMirCombatPower(snapshot);
+  if (power >= 9_000_000) return '👑皇冠至尊·开天辟地';
+  if (power >= 4_500_000) return '★黄金耀阳尊者';
+  if (power >= 1_600_000) return '★紫霞刺影宗师';
+  if (power >= 350_000) return '★冥王打金猎手';
+  return '★新晋玛法散人';
+}
+
+/** Safely reads `snapshot.mapCoordText` with authentic Mir grid coordinates fallback */
+export function getMirMapCoordText(snapshot: UiSnapshot): string {
+  const ext = snapshot as MirSnapshotBridge;
+  if (typeof ext.mapCoordText === 'string' && ext.mapCoordText.trim().length > 0) {
+    return ext.mapCoordText;
+  }
+  const pos = ext.playerPos;
+  const gx = pos ? Math.max(10, Math.round(pos.x / 4)) : snapshot.mode === 'town' ? 330 : 192;
+  const gy = pos ? Math.max(10, Math.round(pos.y / 4)) : snapshot.mode === 'town' ? 330 : 268;
+  if (snapshot.mode === 'town') {
+    return `盟重省 ${gx}:${gy}`;
+  }
+  if (snapshot.mode === 'endless') {
+    return `疯狂打宝幻境 B${snapshot.endlessFloor} ${gx}:${gy}`;
+  }
+  const chName = CHAPTER_CONFIG[snapshot.chapterId]?.name ?? '刺影魔殿';
+  return `${chName} ${gx}:${gy}`;
+}
+
+/** True when an item uses the Ten-Color (`开天十彩`) prismatic chrome frame */
+export function isItemPrismatic(item: ItemInstance | null | undefined): boolean {
+  if (!item) return false;
+  const vis = item.visual as MirVisualSpecBridge;
+  return Boolean(vis.prismatic) || item.rarity === 'darkgold';
+}
+
+/** True specifically for 0.2s Ten-Color cycling (`开天辟地`) gear */
+export function isZeroTwoSecPrismatic(item: ItemInstance | null | undefined): boolean {
+  if (!item) return false;
+  const vis = item.visual as MirVisualSpecBridge;
+  return Boolean(vis.prismatic) || item.setId === 'dragon_sovereign';
+}
+
+/** Returns the sf05 Ciying tier tag for tooltips & badges */
+export function getItemCiyingTierName(item: ItemInstance): string {
+  const vis = item.visual as MirVisualSpecBridge;
+  if (typeof vis.ciyingTierName === 'string' && vis.ciyingTierName.trim().length > 0) {
+    return vis.ciyingTierName;
+  }
+  if (item.setId === 'dragon_sovereign') return '开天辟地';
+  if (item.setId === 'astral_saber') return '黄金耀阳';
+  return RARITY_CONFIG[item.rarity]?.label ?? '刺影神装';
+}
+
+/* ============================================================================
+ * Ten-Color Ciying Affix, Set & Room Labels
+ * ============================================================================ */
+
+export const TRIGGER_AFFIX_DESCRIPTIONS: Readonly<Record<AffixEffectId, string>> = {
+  sword_wave: '每第 3 刀劈出贯穿全场的半月刺影十彩剑气',
+  chain_lightning: '挥砍高频引落紫霞疾光雷电，在最多 5 名怪物间麻痹弹射',
+  meteor: '暴击召唤耀阳流星火雨砸落目标头顶，造成范围熔岩灼烧',
+  frost_nova: '受击或斩杀迸发寒冰咆哮冰环，冰冻群怪并触发碎冰爆伤',
+  orbit_swords: '周身常驻十彩护体飞剑高速环绕，自动切割近身妖魔',
+  blood_giant_blade: '斩杀叠层激发开天嗜血巨刃，神兵尺寸最高暴涨 +45% 横扫千军',
+  afterimage: '攻击触发刺影幻影连斩，金色幻影额外再劈一记烈火重刀',
+  chain_explode: '击杀怪物引爆绿毒爆裂火墙，连环炸伤整片怪群',
+  greed_hand: '激活百倍元宝打金手，击杀狂喷双倍元宝泉并提升十彩光柱爆率',
+  lifesteal: '虹魔刀刀吸血，按伤害比例瞬回生命，顶怪站撸教主不掉血',
+};
+
 export interface SetTierBonusLine {
   pieces: number;
   summary: string;
@@ -33,123 +167,125 @@ export interface SetTierBonusLine {
 
 export const DARKGOLD_SET_TIER_LINES: Readonly<Record<DarkGoldSetId, readonly SetTierBonusLine[]>> = {
   dragon_sovereign: [
-    { pieces: 2, summary: '攻击 +35%，普攻附带龙炎灼烧与火星粒子' },
-    { pieces: 3, summary: '挥砍喷射扇形龙焰波，胸甲与龙角流淌岩浆纹' },
-    { pieces: 4, summary: '全伤 +45%、减伤 25%，解锁觉醒大招并展开火羽龙翼' },
-    { pieces: 5, summary: '暴击 +25%，击杀触发熔岩喷发，脚步踩出燃烧熔岩足迹' },
-    { pieces: 6, summary: '全属性翻倍，觉醒进化【真龙降临·灭世龙息】清屏扫射' },
+    { pieces: 2, summary: '攻击 +35%，刀刀附带开天烈火灼烧与十彩星芒' },
+    { pieces: 3, summary: '挥砍喷射扇形十彩剑波，刺影龙肩流淌霓虹流光' },
+    { pieces: 4, summary: '全伤 +45%、减伤 25%，激活 0.2秒十彩变色神翼与合击大招' },
+    { pieces: 5, summary: '暴击 +25%，斩杀触发开天裂地，脚踏旋转十彩魂环' },
+    { pieces: 6, summary: '全属性翻倍，合击进化【开天辟地·十彩灭世斩】无敌清屏' },
   ],
   astral_saber: [
-    { pieces: 2, summary: '攻速 +35%，斩击范围 +30%，霓虹等离子流光刃' },
-    { pieces: 3, summary: '普攻分裂 2 道反弹激光刃波，移动悬浮并带推进尾焰' },
-    { pieces: 4, summary: '暴伤 +80%，每 5 秒刷新全息吸收盾，解锁觉醒大招' },
-    { pieces: 5, summary: '身旁常驻 4 把高速旋转激光浮游刃自动切割' },
-    { pieces: 6, summary: '炫彩超长双头光剑，觉醒进化【超新星·光子剑阵】' },
+    { pieces: 2, summary: '攻速 +35%，斩击范围 +30%，黄金耀阳双斩流光刃' },
+    { pieces: 3, summary: '普攻分裂 2 道耀阳破魂刃波，疾行留金光残影' },
+    { pieces: 4, summary: '暴伤 +80%，每 5 秒刷新耀阳护身神盾，解锁合击大招' },
+    { pieces: 5, summary: '周身常驻 4 柄高速旋转黄金浮游斩刃自动切割' },
+    { pieces: 6, summary: '至尊耀阳双刃完全体，合击进化【黄金耀阳·至尊千刃阵】' },
   ],
   celestial_lotus: [
-    { pieces: 2, summary: '普攻额外御出 2 把追踪飞剑，移速 +25%' },
-    { pieces: 3, summary: '飞剑命中触发青莲剑气炸裂，剑匣浮空开匣发光' },
-    { pieces: 4, summary: '暴击召唤 3 把青色幻影剑穿刺，解锁觉醒大招' },
-    { pieces: 5, summary: '背后八卦剑轮定期向全屏发射 8 向穿透剑气' },
-    { pieces: 6, summary: '青莲仙气环绕，觉醒进化【万剑归宗·九天剑雨】' },
+    { pieces: 2, summary: '普攻额外御出 2 把寒冰追踪飞剑，移速 +25%' },
+    { pieces: 3, summary: '飞剑命中触发残月剑气炸裂，乾坤符匣浮空发光' },
+    { pieces: 4, summary: '暴击召唤 3 把寒冰幻影剑穿刺，解锁合击大招' },
+    { pieces: 5, summary: '背后八卦太极剑轮定期向全屏齐射 8 向穿透剑气' },
+    { pieces: 6, summary: '寒冰残月天尊护体，合击进化【残月無雙·寒冰万剑阵】' },
   ],
   asgard_thunder: [
-    { pieces: 2, summary: '普攻高频触发紫金连锁天雷弹射周围敌人' },
-    { pieces: 3, summary: '移速暴涨，角色周身电弧窜动，攻速大幅提升' },
-    { pieces: 4, summary: '解锁觉醒大招【雷神审判】，全屏连劈巨型天雷' },
+    { pieces: 2, summary: '普攻高频触发紫霞狂雷连锁麻痹周围群怪' },
+    { pieces: 3, summary: '移速与攻速暴涨，角色周身紫电雷弧环绕' },
+    { pieces: 4, summary: '解锁合击大招【紫霞天劫·灭世雷暴】，全屏连劈狂雷' },
   ],
   abyss_reaper: [
-    { pieces: 2, summary: '高额攻击吸血，移动留下幽蓝鬼火足迹' },
-    { pieces: 3, summary: '暴击召唤暗影分身额外补刀收割' },
-    { pieces: 4, summary: '解锁觉醒大招【死神领域】，暗影瞬移连斩全屏' },
+    { pieces: 2, summary: '高额虹魔刀刀吸血，移动留下绿毒幽冥鬼火' },
+    { pieces: 3, summary: '暴击召唤浴血刺影分身瞬移补刀收割' },
+    { pieces: 4, summary: '解锁合击大招【十步一杀·绿毒血狱】，全屏残影十五连斩' },
   ],
   greed_dragon: [
-    { pieces: 2, summary: '金币获取 +100%，装备掉率 +40%' },
-    { pieces: 3, summary: '击杀精英/BOSS 额外爆出保底高阶光柱，解锁暴富觉醒' },
+    { pieces: 2, summary: '元宝获取 +100%，全地图装备光柱爆率 +40%' },
+    { pieces: 3, summary: '斩杀精英/教主必爆高阶光柱，解锁【百倍爆率·元宝天降】' },
   ],
 };
 
 export const ROOM_TYPE_LABELS: Readonly<Record<RoomType, string>> = {
-  start: '入口大厅',
-  combat: '割草战厅',
-  elite: '精英狂欢厅',
-  treasure: '秘宝藏室',
-  boss: '领主魔窟',
-  town: '安全主城',
-  endless_arena: '无尽深渊',
+  start: '圣地入口',
+  combat: '激情刷怪殿',
+  elite: '精英爆装厅',
+  treasure: '天关藏宝阁',
+  boss: '教主魔殿',
+  town: '盟重省安全区',
+  endless_arena: '通天打宝幻境',
 };
 
 /**
- * Heirloom I3 Recessed Vault Card Surface styling by rarity tier.
- * Static high-contrast metallic bevels & warm velvet depth with ZERO animated box-shadow cost.
+ * Scheme M3 × Ten-Color Ciying Recessed Socket & Warehouse Card Surface by rarity tier.
+ * Static high-contrast metallic bevels (`寒冰蓝` -> `紫霞紫` -> `残月橙` -> `耀阳红` -> `开天十彩幻金`).
+ * ZERO animated box-shadow or filter cost!
  */
 export function getRarityCardStyle(rarity: RarityTier): React.CSSProperties {
   if (rarity === 'darkgold') {
+    // Let `.darkgold-glow` / `.ciying-prismatic-socket` supply the multi-stop prismatic border-box;
+    // opaque dark obsidian padding-box base blocks neon border-box bleed-through into interior!
     return {
-      borderColor: '#eab342',
+      borderColor: 'transparent',
       background:
-        'radial-gradient(circle at 50% 42%, rgba(251,191,36,0.28) 0%, rgba(124,45,18,0.44) 46%, rgba(18,11,8,0.98) 88%)',
+        'radial-gradient(circle at 50% 35%, rgba(255,224,102,0.16) 0%, rgba(255,46,147,0.11) 42%, rgba(0,240,255,0.07) 70%, rgba(12,8,14,0) 100%) padding-box, linear-gradient(180deg, #1c131d 0%, #120c14 55%, #0b080d 100%) padding-box, linear-gradient(135deg, #ffe066 0%, #ff2e93 22%, #00f0ff 45%, #10f59a 67%, #a855f7 85%, #ffe066 100%) border-box',
       boxShadow:
-        '0 0 14px rgba(245,158,11,0.42), inset 0 1px 0 rgba(254,243,199,0.52), inset 0 -1px 0 rgba(68,24,7,0.9), inset 0 0 14px rgba(146,64,14,0.62)',
+        '0 0 14px rgba(255,46,147,0.32), 0 0 8px rgba(0,240,255,0.22), inset 0 1px 0 rgba(255,248,214,0.46), inset 0 0 12px rgba(0,0,0,0.62)',
     };
   }
 
   if (rarity === 'red') {
     return {
-      borderColor: '#d94854',
+      borderColor: '#ff3366',
       background:
-        'radial-gradient(circle at 50% 42%, rgba(244,63,94,0.28) 0%, rgba(92,15,24,0.48) 48%, rgba(16,9,10,0.98) 90%)',
+        'radial-gradient(circle at 50% 42%, rgba(255,46,99,0.32) 0%, rgba(104,12,30,0.52) 48%, rgba(15,8,11,0.98) 90%)',
       boxShadow:
-        '0 0 12px rgba(244,63,94,0.34), inset 0 1px 0 rgba(254,205,211,0.34), inset 0 -1px 0 rgba(45,6,12,0.88), inset 0 0 12px rgba(127,29,29,0.52)',
+        '0 0 12px rgba(255,46,99,0.36), inset 0 1px 0 rgba(255,205,216,0.38), inset 0 -1px 0 rgba(45,6,14,0.9), inset 0 0 12px rgba(136,19,55,0.55)',
     };
   }
 
   if (rarity === 'orange') {
     return {
-      borderColor: '#e08b36',
+      borderColor: '#f59238',
       background:
-        'radial-gradient(circle at 50% 42%, rgba(251,146,60,0.26) 0%, rgba(112,48,14,0.42) 48%, rgba(18,11,8,0.98) 90%)',
+        'radial-gradient(circle at 50% 42%, rgba(251,146,60,0.28) 0%, rgba(116,48,12,0.46) 48%, rgba(17,10,8,0.98) 90%)',
       boxShadow:
-        '0 0 11px rgba(251,146,60,0.3), inset 0 1px 0 rgba(254,240,138,0.34), inset 0 -1px 0 rgba(56,22,6,0.86), inset 0 0 12px rgba(124,45,18,0.46)',
+        '0 0 11px rgba(251,146,60,0.32), inset 0 1px 0 rgba(254,240,138,0.36), inset 0 -1px 0 rgba(56,22,6,0.88), inset 0 0 12px rgba(124,45,18,0.48)',
     };
   }
 
   if (rarity === 'purple') {
     return {
-      borderColor: '#a876e8',
+      borderColor: '#b57aff',
       background:
-        'radial-gradient(circle at 50% 42%, rgba(192,132,252,0.24) 0%, rgba(59,23,98,0.46) 50%, rgba(15,10,20,0.98) 90%)',
+        'radial-gradient(circle at 50% 42%, rgba(192,132,252,0.28) 0%, rgba(64,20,108,0.5) 50%, rgba(14,9,20,0.98) 90%)',
       boxShadow:
-        '0 0 10px rgba(192,132,252,0.24), inset 0 1px 0 rgba(233,213,255,0.28), inset 0 -1px 0 rgba(28,10,48,0.85), inset 0 0 11px rgba(76,29,149,0.45)',
+        '0 0 10px rgba(192,132,252,0.28), inset 0 1px 0 rgba(233,213,255,0.3), inset 0 -1px 0 rgba(28,10,48,0.88), inset 0 0 11px rgba(88,28,135,0.48)',
     };
   }
 
   if (rarity === 'blue') {
     return {
-      borderColor: '#4e9fd1',
+      borderColor: '#19d3ff',
       background:
-        'radial-gradient(circle at 50% 42%, rgba(56,189,248,0.2) 0%, rgba(18,46,74,0.48) 52%, rgba(12,16,22,0.98) 92%)',
+        'radial-gradient(circle at 50% 42%, rgba(0,229,255,0.24) 0%, rgba(12,52,84,0.52) 52%, rgba(10,15,22,0.98) 92%)',
       boxShadow:
-        '0 0 8px rgba(56,189,248,0.18), inset 0 1px 0 rgba(186,230,253,0.24), inset 0 -1px 0 rgba(8,24,42,0.85), inset 0 0 10px rgba(12,74,110,0.42)',
+        '0 0 9px rgba(0,229,255,0.24), inset 0 1px 0 rgba(186,242,255,0.28), inset 0 -1px 0 rgba(8,24,42,0.88), inset 0 0 10px rgba(14,116,144,0.42)',
     };
   }
 
   const cfg = RARITY_CONFIG[rarity];
   return {
-    borderColor: rarity === 'green' ? 'rgba(74, 222, 128, 0.56)' : 'rgba(148, 163, 184, 0.42)',
-    background: `radial-gradient(circle at 50% 40%, ${cfg.colorHex}18 0%, rgba(22,17,14,0.96) 62%, rgba(12,9,8,0.99) 100%)`,
+    borderColor: rarity === 'green' ? 'rgba(34, 197, 94, 0.62)' : 'rgba(148, 163, 184, 0.42)',
+    background: `radial-gradient(circle at 50% 40%, ${cfg.colorHex}1e 0%, rgba(20,16,14,0.96) 62%, rgba(11,9,9,0.99) 100%)`,
     boxShadow:
-      'inset 0 1px 0 rgba(247,222,154,0.16), inset 0 -1px 0 rgba(0,0,0,0.8), inset 0 0 10px rgba(0,0,0,0.58)',
+      'inset 0 1px 0 rgba(247,222,154,0.16), inset 0 -1px 0 rgba(0,0,0,0.82), inset 0 0 10px rgba(0,0,0,0.6)',
   };
 }
 
 /* ============================================================================
- * I3 Gilded Relief Corner Filigree & Faceted Gem Frame (Row 3 Concept Sheet!)
+ * Ten-Color Ciying Relief Corner Filigree & Faceted Gem Frame
  * ============================================================================ */
 
 export interface I3RarityCornerFrameProps {
   rarity: RarityTier;
-  /** xs = compact 40-56px sockets/bag cells, sm = 64px equip slots, md = large reveal cards */
   size?: 'xs' | 'sm' | 'md';
   className?: string;
 }
@@ -182,72 +318,72 @@ const I3_CORNER_PALETTES: Readonly<Record<RarityTier, CornerPalette>> = {
   },
   green: {
     metalLight: '#bbf7d0',
-    metalMid: '#5ea87a',
-    metalDark: '#1c3b29',
+    metalMid: '#34d399',
+    metalDark: '#143825',
     gemBright: '#dcfce7',
-    gemMid: '#4ade80',
+    gemMid: '#22c55e',
     gemDeep: '#166534',
-    innerBorder: 'rgba(74, 222, 128, 0.22)',
+    innerBorder: 'rgba(34, 197, 94, 0.25)',
     hasGems: false,
     isSpiked: false,
     isMasterwork: false,
   },
   blue: {
-    metalLight: '#dbeafe',
-    metalMid: '#7c93b0',
-    metalDark: '#1f2d42',
-    gemBright: '#e0f2fe',
-    gemMid: '#38bdf8',
-    gemDeep: '#1d4ed8',
-    innerBorder: 'rgba(125, 211, 252, 0.34)',
+    metalLight: '#e0f9ff',
+    metalMid: '#38bdf8',
+    metalDark: '#122b40',
+    gemBright: '#f0fdff',
+    gemMid: '#00e5ff',
+    gemDeep: '#0369a1',
+    innerBorder: 'rgba(0, 229, 255, 0.36)',
     hasGems: true,
     isSpiked: false,
     isMasterwork: false,
   },
   purple: {
     metalLight: '#f3e8ff',
-    metalMid: '#b597d4',
-    metalDark: '#3b215c',
+    metalMid: '#c084fc',
+    metalDark: '#361a58',
     gemBright: '#faf5ff',
     gemMid: '#c084fc',
     gemDeep: '#6b21a8',
-    innerBorder: 'rgba(216, 180, 254, 0.38)',
+    innerBorder: 'rgba(192, 132, 252, 0.4)',
     hasGems: true,
     isSpiked: false,
     isMasterwork: false,
   },
   orange: {
     metalLight: '#fef08a',
-    metalMid: '#d99838',
-    metalDark: '#6b370d',
+    metalMid: '#e59a38',
+    metalDark: '#6b340c',
     gemBright: '#fffbeb',
     gemMid: '#fb923c',
     gemDeep: '#9a3412',
-    innerBorder: 'rgba(251, 191, 36, 0.44)',
+    innerBorder: 'rgba(251, 146, 60, 0.46)',
     hasGems: true,
     isSpiked: false,
     isMasterwork: false,
   },
   red: {
     metalLight: '#fde68a',
-    metalMid: '#c98834',
-    metalDark: '#4a1414',
-    gemBright: '#ffe4e6',
-    gemMid: '#f43f5e',
+    metalMid: '#d68834',
+    metalDark: '#4c101a',
+    gemBright: '#ffe4ea',
+    gemMid: '#ff2e63',
     gemDeep: '#881337',
-    innerBorder: 'rgba(251, 113, 133, 0.48)',
+    innerBorder: 'rgba(255, 46, 99, 0.5)',
     hasGems: true,
     isSpiked: true,
     isMasterwork: false,
   },
   darkgold: {
     metalLight: '#fffbeb',
-    metalMid: '#eab342',
-    metalDark: '#6e3c09',
+    metalMid: '#ffe066',
+    metalDark: '#42163b',
     gemBright: '#ffffff',
-    gemMid: '#fbbf24',
-    gemDeep: '#92400e',
-    innerBorder: 'rgba(253, 224, 71, 0.56)',
+    gemMid: '#00f0ff',
+    gemDeep: '#ff2e93',
+    innerBorder: 'rgba(255, 224, 102, 0.55)',
     hasGems: true,
     isSpiked: true,
     isMasterwork: true,
@@ -286,7 +422,6 @@ const CornerBracketSvg: React.FC<{
 
   return (
     <svg viewBox="0 0 28 28" fill="none" className={className} aria-hidden="true">
-      {/* Recessed dark iron corner backing */}
       <path
         d={
           pal.isSpiked
@@ -298,7 +433,6 @@ const CornerBracketSvg: React.FC<{
         strokeWidth="1.6"
         strokeLinejoin="round"
       />
-      {/* Top-left bright metallic filigree bevel & dragon-scroll curl */}
       <path
         d={
           pal.isMasterwork
@@ -309,7 +443,6 @@ const CornerBracketSvg: React.FC<{
         strokeWidth="1.35"
         strokeLinecap="round"
       />
-      {/* Faceted Corner Diamond Gemstone */}
       <polygon
         points="6.5,1.8 11.2,6.5 6.5,11.2 1.8,6.5"
         fill={pal.gemMid}
@@ -317,16 +450,13 @@ const CornerBracketSvg: React.FC<{
         strokeWidth="1.1"
         strokeLinejoin="round"
       />
-      {/* Upper-left illuminated gem facet */}
-      <polygon points="6.5,2.6 10,6.5 6.5,6.5 3,6.5" fill={pal.gemBright} opacity="0.88" />
-      {/* Lower-right shaded gem facet */}
-      <polygon points="10,6.5 6.5,10.4 6.5,6.5" fill={pal.gemDeep} opacity="0.72" />
-      {/* Optical pinpoint glint */}
+      <polygon points="6.5,2.6 10,6.5 6.5,6.5 3,6.5" fill={pal.gemBright} opacity="0.9" />
+      <polygon points="10,6.5 6.5,10.4 6.5,6.5" fill={pal.gemDeep} opacity="0.78" />
       <circle cx="5.4" cy="5.3" r="1.05" fill="#ffffff" />
       {pal.isMasterwork && (
         <>
-          <circle cx="17.5" cy="4.2" r="1" fill="#fef08a" opacity="0.9" />
-          <circle cx="4.2" cy="17.5" r="1" fill="#fef08a" opacity="0.9" />
+          <circle cx="17.5" cy="4.2" r="1.05" fill="#10f59a" opacity="0.95" />
+          <circle cx="4.2" cy="17.5" r="1.05" fill="#ff2e93" opacity="0.95" />
         </>
       )}
     </svg>
@@ -340,10 +470,6 @@ const INNER_RADIUS_CLASS: Readonly<Record<'xs' | 'sm' | 'md', string>> = {
   md: 'rounded-[9px]',
 };
 
-/**
- * Lightweight pure-SVG I3 Gilded Relief Corner Filigree & Faceted Gemstone Frame
- * matching Row 3 of the approved I3 concept sheet. Aspect-ratio independent & 120FPS safe!
- */
 export const I3RarityCornerFrame: React.FC<I3RarityCornerFrameProps> = React.memo(
   ({ rarity, size = 'sm', className = '' }) => {
     const pal = I3_CORNER_PALETTES[rarity];
@@ -356,13 +482,11 @@ export const I3RarityCornerFrame: React.FC<I3RarityCornerFrameProps> = React.mem
         className={`pointer-events-none absolute inset-0 z-[5] overflow-hidden rounded-[inherit] ${className}`}
         aria-hidden="true"
       >
-        {/* Double-bevel recessed inner hairline */}
         <span
           className={`absolute inset-[3px] border ${innerRadius}`}
           style={{ borderColor: pal.innerBorder }}
         />
 
-        {/* 4 Mirrored Ornate Filigree + Faceted Gemstone Corners */}
         <CornerBracketSvg pal={pal} className={`absolute top-0 left-0 ${cornerSize}`} />
         <CornerBracketSvg
           pal={pal}
@@ -377,7 +501,6 @@ export const I3RarityCornerFrame: React.FC<I3RarityCornerFrameProps> = React.mem
           className={`absolute right-0 bottom-0 -scale-x-100 -scale-y-100 ${cornerSize}`}
         />
 
-        {/* Midpoint Faceted Jewel Studs for Medium/Large Cards (Blind Box Reveal / Dark Gold Showcase) */}
         {showMidStuds && (
           <>
             <svg
@@ -400,7 +523,7 @@ export const I3RarityCornerFrame: React.FC<I3RarityCornerFrameProps> = React.mem
             >
               <polygon
                 points="8,0.8 14.5,5 8,9.2 1.5,5"
-                fill={pal.gemMid}
+                fill={pal.gemDeep}
                 stroke={pal.metalLight}
                 strokeWidth="1.1"
               />
@@ -415,7 +538,7 @@ export const I3RarityCornerFrame: React.FC<I3RarityCornerFrameProps> = React.mem
 I3RarityCornerFrame.displayName = 'I3RarityCornerFrame';
 
 /* ============================================================================
- * High-DPI Cached I3 Gilded Relief Equipment Icon Component
+ * High-DPI Cached 144x144 Equipment Icon Component (1:1 Bakery Parity)
  * ============================================================================ */
 
 export interface ItemIconProps {
@@ -429,15 +552,12 @@ export interface ItemIconProps {
   secondaryColor?: number;
   glowColor?: number;
   glowIntensity?: number;
+  prismatic?: boolean;
+  ciyingTierName?: string;
   isEmpty?: boolean;
   className?: string;
 }
 
-/**
- * High-DPI 144x144 cached I3 Gilded Relief & Jeweled Cloisonné icon across all
- * 8 equipment slots, 7 weapon archetypes, 9 motifs, and 66 modelIds.
- * Backwards-compatible drop-in replacement with zero runtime SVG/CSS filter cost.
- */
 export const ItemIconSvg: React.FC<ItemIconProps> = React.memo(
   ({
     slot,
@@ -448,27 +568,15 @@ export const ItemIconSvg: React.FC<ItemIconProps> = React.memo(
     setId,
     primaryColor = 0x94a3b8,
     secondaryColor = 0xe2e8f0,
-    glowColor = 0x38bdf8,
+    glowColor = 0x00e5ff,
     glowIntensity = 0,
+    prismatic = false,
+    ciyingTierName,
     isEmpty = false,
     className = 'h-7 w-7',
   }) => {
-    const src = useMemo(
-      () =>
-        getGildedIconDataUrl({
-          slot,
-          weaponArchetype,
-          modelId,
-          motif,
-          rarity,
-          setId,
-          primaryColor,
-          secondaryColor,
-          glowColor,
-          glowIntensity,
-          isEmpty,
-        }),
-      [
+    const src = useMemo(() => {
+      const bakeInput = {
         slot,
         weaponArchetype,
         modelId,
@@ -480,8 +588,25 @@ export const ItemIconSvg: React.FC<ItemIconProps> = React.memo(
         glowColor,
         glowIntensity,
         isEmpty,
-      ],
-    );
+        ...(prismatic ? { prismatic: true } : {}),
+        ...(ciyingTierName ? { ciyingTierName } : {}),
+      };
+      return getGildedIconDataUrl(bakeInput);
+    }, [
+      slot,
+      weaponArchetype,
+      modelId,
+      motif,
+      rarity,
+      setId,
+      primaryColor,
+      secondaryColor,
+      glowColor,
+      glowIntensity,
+      prismatic,
+      ciyingTierName,
+      isEmpty,
+    ]);
 
     if (!src) {
       return <span className={`inline-block shrink-0 ${className}`} aria-hidden="true" />;
@@ -503,6 +628,7 @@ export const ItemIconSvg: React.FC<ItemIconProps> = React.memo(
 ItemIconSvg.displayName = 'ItemIconSvg';
 
 export function itemToIconProps(item: ItemInstance): Omit<ItemIconProps, 'className'> {
+  const vis = item.visual as MirVisualSpecBridge;
   return {
     slot: item.slot,
     weaponArchetype: item.weaponArchetype,
@@ -514,6 +640,8 @@ export function itemToIconProps(item: ItemInstance): Omit<ItemIconProps, 'classN
     secondaryColor: item.visual.secondaryColor,
     glowColor: item.visual.glowColor,
     glowIntensity: item.visual.glowIntensity,
+    prismatic: Boolean(vis.prismatic) || item.setId === 'dragon_sovereign',
+    ciyingTierName: vis.ciyingTierName,
     isEmpty: false,
   };
 }

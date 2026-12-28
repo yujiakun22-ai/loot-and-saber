@@ -23,3 +23,11 @@ export {
   type TownStationId,
   type TownStationPoint,
 } from './DungeonMap';
+
+export {
+  MirTileEnvironment,
+  LootPillarPool,
+  EnemyRigPool,
+  CIYING_TEN_COLOR_SPECTRUM,
+  sampleCiyingTenColor,
+} from './world';

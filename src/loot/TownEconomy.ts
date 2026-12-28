@@ -1,4 +1,5 @@
 import {
+  DRAGON_STAGE_NAMES,
   GAMBLE_PITY_MAX,
   RARITY_RANK,
 } from '../config/constants';
@@ -18,11 +19,12 @@ import {
 } from './DarkGoldSets';
 import {
   ENHANCEMENT_PCT_PER_LEVEL,
+  HYPER_MIR_GOLD_SCALE,
   getSlotFlatEnhancementBonus,
 } from './StatsCalculator';
 
 /* ============================================================================
- * 1. LOSSLESS SLOT ENHANCEMENT (100% success, bound to slot, inherited on swap)
+ * 1. LOSSLESS SLOT ENHANCEMENT (皇冠至尊锻造师 — 100%无损强化, 换装无损继承)
  * ============================================================================ */
 
 export interface SlotEnhanceCost {
@@ -42,7 +44,9 @@ export interface SlotEnhanceBonusSummary {
 
 export function getSlotEnhanceCost(currentLevel: number): SlotEnhanceCost {
   const lvl = Math.max(0, Math.floor(currentLevel));
-  const gold = Math.round(55 * Math.pow(1.26, lvl) + lvl * 18);
+  const gold = Math.round(
+    (55 * Math.pow(1.26, lvl) + lvl * 18) * HYPER_MIR_GOLD_SCALE,
+  );
   const dust = Math.max(3, Math.round(4 + lvl * 2.4 + Math.pow(lvl, 1.28) * 0.65));
   return { gold, dust };
 }
@@ -79,7 +83,7 @@ export function getSlotEnhanceBonus(
 }
 
 /* ============================================================================
- * 2. MYSTERY BLACKSMITH BLIND BOX (Single / 10x Pull + Targeted Slot + 100 Pity)
+ * 2. TIANGUAN TREASURE BOX (天关元宝寻宝匣 — 单抽/十连爆光柱 + 100幸运保底耀阳/十彩)
  * ============================================================================ */
 
 export interface BlindBoxCost {
@@ -109,7 +113,9 @@ export function getBlindBoxCost(
   targetSlot: EquipSlot | null = null,
   itemLevel = 10,
 ): BlindBoxCost {
-  const singleBase = Math.round(115 + Math.max(1, itemLevel) * 9);
+  const singleBase = Math.round(
+    (115 + Math.max(1, itemLevel) * 9) * HYPER_MIR_GOLD_SCALE,
+  );
   const slotMult = targetSlot ? 1.45 : 1.0;
   const bundleMult = count === 10 ? 9.0 : 1.0; // 10% savings on 10-pull!
   return {
@@ -167,7 +173,7 @@ export function rollBlindBox(opts: BlindBoxRollOptions): BlindBoxRollResult {
     if (pity >= GAMBLE_PITY_MAX) {
       pity -= GAMBLE_PITY_MAX;
       triggeredPity = true;
-      // 100-pity guarantees Red or Dark Gold Epic Set piece!
+      // 100-pity guarantees Yaoyang Red or Kaitian Ten-Color Epic Set piece!
       const rollDarkGold =
         opts.targetSlot !== 'ring' && opts.targetSlot !== 'necklace'
           ? Math.random() < 0.62
@@ -179,7 +185,6 @@ export function rollBlindBox(opts: BlindBoxRollOptions): BlindBoxRollResult {
 
     if (rarity === 'darkgold') {
       forcedSetId = pickSetForSlot(opts.targetSlot, opts.preferredSetId);
-      // Accessories don't belong to 6-slot visible Dark Gold sets; generate Dark Gold accessory cleanly
       if (opts.targetSlot === 'ring' || opts.targetSlot === 'necklace') {
         forcedSetId = undefined;
       }
@@ -208,7 +213,7 @@ export function rollBlindBox(opts: BlindBoxRollOptions): BlindBoxRollResult {
 }
 
 /* ============================================================================
- * 3. DARK GOLD SHARD ALTAR (Deterministic Craft for Any Set Piece)
+ * 3. ONLINE SYNTHESIS ALTAR (特戒神装合成师 — 十彩神石定向合成终极套装部件)
  * ============================================================================ */
 
 export interface DarkGoldCraftCost {
@@ -218,9 +223,9 @@ export interface DarkGoldCraftCost {
 
 export function getDarkGoldCraftCost(setId: DarkGoldSetId): DarkGoldCraftCost {
   const maxPieces = DARKGOLD_SET_DEFINITIONS[setId].maxPieces;
-  if (maxPieces === 3) return { shards: 6, gold: 450 };
-  if (maxPieces === 4) return { shards: 8, gold: 600 };
-  return { shards: 10, gold: 800 };
+  if (maxPieces === 3) return { shards: 6, gold: 450 * HYPER_MIR_GOLD_SCALE };
+  if (maxPieces === 4) return { shards: 8, gold: 600 * HYPER_MIR_GOLD_SCALE };
+  return { shards: 10, gold: 800 * HYPER_MIR_GOLD_SCALE };
 }
 
 export function craftDarkGoldSetPiece(
@@ -234,7 +239,7 @@ export function craftDarkGoldSetPiece(
 }
 
 /* ============================================================================
- * 4. 4-STAGE EVOLVING DRAGON COMPANION SPECS
+ * 4. 4-STAGE EVOLVING MIR DIVINE BEAST SPECS (四阶传奇护体神兽)
  * ============================================================================ */
 
 export interface DragonStageSpec {
@@ -252,47 +257,47 @@ export interface DragonStageSpec {
 export const DRAGON_STAGE_SPECS: Readonly<Record<DragonStage, DragonStageSpec>> = {
   1: {
     stage: 1,
-    name: '蛋壳萌幼龙',
+    name: DRAGON_STAGE_NAMES[1],
     requiredLevel: 1,
     autoLootRadius: 260,
-    breathName: '萌龙小火球',
+    breathName: '灵骨冥火吐息',
     breathCooldown: 5.5,
     magicFindBonus: 0,
     damageAuraBonus: 0,
-    summary: '主动俯冲拾宝 (260px) + 偶发追踪小火球补刀',
+    summary: '主动俯冲拾取元宝装备 (260px) + 喷吐灵骨冥火补刀',
   },
   2: {
     stage: 2,
-    name: '装甲亚龙',
+    name: DRAGON_STAGE_NAMES[2],
     requiredLevel: 3,
     autoLootRadius: 2200,
-    breathName: '扇形龙息吐息',
+    breathName: '烈焰白虎咆哮',
     breathCooldown: 6.0,
     magicFindBonus: 0.05,
     damageAuraBonus: 0.05,
-    summary: '全房瞬吸拾宝 + 每 6 秒喷吐扇形龙息清小怪',
+    summary: '全屏自动秒吸元宝光柱 + 每 6 秒烈焰白虎扇形清屏',
   },
   3: {
     stage: 3,
-    name: '烈焰真龙',
+    name: DRAGON_STAGE_NAMES[3],
     requiredLevel: 6,
     autoLootRadius: 2200,
-    breathName: '穿透龙炎吐息',
+    breathName: '紫霞麒麟神雷',
     breathCooldown: 5.0,
     magicFindBonus: 0.15,
     damageAuraBonus: 0.1,
-    summary: '穿透龙炎光柱 + 主角常驻 +15% 装备爆率光环',
+    summary: '穿透紫霞麒麟神雷 + 角色常驻 +15% 百倍爆率光环',
   },
   4: {
     stage: 4,
-    name: '星辰彩金神龙',
+    name: DRAGON_STAGE_NAMES[4],
     requiredLevel: 10,
     autoLootRadius: 2200,
-    breathName: '星辰彩金龙吟',
+    breathName: '黄金耀阳圣龙吟',
     breathCooldown: 4.5,
     magicFindBonus: 0.25,
     damageAuraBonus: 0.2,
-    summary: '全屏 +20% 龙吟增伤光环 + 击杀 BOSS 必掉「龙之珍藏宝箱」',
+    summary: '全屏 +20% 圣龙切割光环 + 击杀教主必爆【圣龙天关宝匣】',
   },
 };
 

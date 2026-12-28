@@ -1,31 +1,38 @@
 @import "tailwindcss";
 
 :root {
-  /* 7-Tier Rarity Palette (Preserved) */
+  /* 7-Tier Ten-Color Ciying Rarity Palette (sf05 2.0第三季) */
   --rarity-white: #e2e8f0;
-  --rarity-green: #4ade80;
-  --rarity-blue: #38bdf8;
+  --rarity-green: #22c55e;
+  --rarity-blue: #00e5ff;
   --rarity-purple: #c084fc;
   --rarity-orange: #fb923c;
-  --rarity-red: #f43f5e;
-  --rarity-darkgold: #f59e0b;
-  --rarity-darkgold-edge: #7c2d12;
+  --rarity-red: #ff2e63;
+  --rarity-darkgold: #ffd700;
+  --rarity-darkgold-edge: #ff2e93;
 
-  /* Dark Gilded Forge (暗黑铸金 · 史诗浮雕风) Design Tokens */
-  --forge-bg-deep: #0b0807;
-  --forge-iron-dark: #14100e;
-  --forge-iron-mid: #1f1713;
-  --forge-iron-light: #2d221b;
+  /* Ten-Color Prismatic Stops */
+  --ciying-gold: #ffe066;
+  --ciying-magenta: #ff2e93;
+  --ciying-cyan: #00f0ff;
+  --ciying-emerald: #10f59a;
+  --ciying-violet: #a855f7;
+
+  /* Scheme M3 Dark Obsidian & Embossed Dragon-Gold Tokens */
+  --forge-bg-deep: #080608;
+  --forge-iron-dark: #110d10;
+  --forge-iron-mid: #1c1514;
+  --forge-iron-light: #2a201b;
   --forge-bronze-dark: #543b1e;
-  --forge-bronze: #8c6630;
-  --forge-gold: #d6a954;
-  --forge-gold-bright: #f7de9a;
-  --forge-crimson-dark: #581012;
-  --forge-crimson: #c82226;
+  --forge-bronze: #946b31;
+  --forge-gold: #dca94c;
+  --forge-gold-bright: #ffe699;
+  --forge-crimson-dark: #580e16;
+  --forge-crimson: #d41e3a;
   --forge-ember: #f97316;
-  --forge-arcane: #38bdf8;
-  --forge-parchment: #f5ead4;
-  --forge-muted: #a69276;
+  --forge-arcane: #00e5ff;
+  --forge-parchment: #f7ebd4;
+  --forge-muted: #ab977a;
 }
 
 html,
@@ -50,6 +57,7 @@ canvas {
 }
 
 /* ======================== GPU COMPOSITOR & TEXT HELPERS ======================== */
+/* STRICT 60-120FPS RULE: NEVER animate box-shadow, filter, width, or height! */
 
 .hud-cluster {
   contain: layout style;
@@ -62,53 +70,79 @@ canvas {
 }
 
 .gilded-text-shadow-lg {
-  text-shadow: 0 1.5px 3px rgba(0, 0, 0, 0.98);
+  text-shadow:
+    0 1.5px 3px rgba(0, 0, 0, 0.98),
+    0 0 10px rgba(0, 0, 0, 0.72);
 }
 
-/* ======================== DARK GILDED FORGE SURFACES ======================== */
+.mir-power-text {
+  background: linear-gradient(180deg, #ffffff 0%, #fff099 35%, #f5b43b 72%, #b86b14 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.95));
+}
+
+.mir-prismatic-text {
+  background: linear-gradient(
+    90deg,
+    #ffe066 0%,
+    #ff6b9d 24%,
+    #5ef2ff 48%,
+    #4dffb8 72%,
+    #d896ff 90%,
+    #ffe066 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.95));
+}
+
+/* ======================== SCHEME M3 OBSIDIAN & DRAGON-GOLD SURFACES ======================== */
 
 .gilded-panel {
   background:
-    radial-gradient(120% 90% at 50% 0%, rgba(214, 169, 84, 0.11) 0%, rgba(214, 169, 84, 0) 60%),
-    linear-gradient(180deg, rgba(34, 25, 20, 0.95) 0%, rgba(20, 15, 13, 0.96) 55%, rgba(13, 10, 8, 0.98) 100%);
-  border: 1px solid rgba(180, 134, 62, 0.62);
+    radial-gradient(120% 90% at 50% 0%, rgba(220, 169, 76, 0.13) 0%, rgba(220, 169, 76, 0) 60%),
+    linear-gradient(180deg, rgba(31, 23, 20, 0.95) 0%, rgba(17, 13, 13, 0.97) 56%, rgba(10, 8, 9, 0.99) 100%);
+  border: 1px solid rgba(196, 146, 66, 0.68);
   box-shadow:
-    0 10px 28px rgba(0, 0, 0, 0.78),
-    0 0 0 1px rgba(10, 7, 5, 0.92),
-    inset 0 1px 0 rgba(247, 222, 154, 0.28),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.72),
-    inset 0 0 18px rgba(0, 0, 0, 0.55);
+    0 10px 28px rgba(0, 0, 0, 0.82),
+    0 0 0 1px rgba(8, 6, 7, 0.94),
+    inset 0 1px 0 rgba(255, 230, 153, 0.32),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.78),
+    inset 0 0 18px rgba(0, 0, 0, 0.58);
 }
 
 .gilded-modal {
   background:
-    radial-gradient(95% 55% at 50% 0%, rgba(214, 169, 84, 0.16) 0%, rgba(140, 82, 28, 0.04) 48%, transparent 75%),
-    linear-gradient(180deg, rgba(36, 26, 20, 0.97) 0%, rgba(21, 15, 13, 0.98) 45%, rgba(12, 9, 8, 0.99) 100%);
-  border: 1.5px solid rgba(204, 155, 74, 0.76);
+    radial-gradient(95% 55% at 50% 0%, rgba(220, 169, 76, 0.16) 0%, rgba(140, 62, 48, 0.05) 48%, transparent 75%),
+    linear-gradient(180deg, rgba(30, 22, 20, 0.98) 0%, rgba(16, 12, 13, 0.99) 48%, rgba(9, 7, 9, 0.995) 100%);
+  border: 1.5px solid rgba(214, 162, 74, 0.82);
   box-shadow:
-    0 24px 64px rgba(0, 0, 0, 0.88),
-    0 0 0 2px rgba(12, 8, 6, 0.95),
-    0 0 0 3px rgba(110, 79, 34, 0.45),
-    inset 0 1px 0 rgba(247, 222, 154, 0.36),
-    inset 0 -2px 0 rgba(0, 0, 0, 0.8),
-    inset 0 0 36px rgba(0, 0, 0, 0.65);
+    0 24px 64px rgba(0, 0, 0, 0.9),
+    0 0 0 2px rgba(9, 6, 7, 0.96),
+    0 0 0 3px rgba(120, 86, 36, 0.48),
+    inset 0 1px 0 rgba(255, 232, 163, 0.38),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.85),
+    inset 0 0 36px rgba(0, 0, 0, 0.7);
 }
 
 .gilded-inset {
-  background: linear-gradient(180deg, rgba(11, 8, 7, 0.92) 0%, rgba(19, 14, 11, 0.88) 100%);
-  border: 1px solid rgba(132, 96, 44, 0.4);
+  background: linear-gradient(180deg, rgba(9, 7, 8, 0.94) 0%, rgba(18, 13, 13, 0.9) 100%);
+  border: 1px solid rgba(138, 100, 46, 0.42);
   box-shadow:
-    inset 0 2px 6px rgba(0, 0, 0, 0.78),
-    inset 0 0 0 1px rgba(0, 0, 0, 0.45),
-    0 1px 0 rgba(247, 222, 154, 0.1);
+    inset 0 2px 6px rgba(0, 0, 0, 0.82),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.5),
+    0 1px 0 rgba(255, 230, 153, 0.1);
 }
 
 .gilded-bevel-gold {
-  border: 1px solid rgba(214, 169, 84, 0.75);
+  border: 1px solid rgba(224, 174, 82, 0.8);
   box-shadow:
-    inset 0 1px 0 rgba(254, 243, 199, 0.45),
-    inset 0 -1px 0 rgba(84, 59, 30, 0.85),
-    0 2px 10px rgba(0, 0, 0, 0.65);
+    inset 0 1px 0 rgba(255, 245, 205, 0.48),
+    inset 0 -1px 0 rgba(84, 59, 30, 0.88),
+    0 2px 10px rgba(0, 0, 0, 0.68);
 }
 
 .gilded-title {
@@ -116,8 +150,8 @@ canvas {
     'Cinzel', 'Georgia', 'PingFang SC', 'Microsoft YaHei', 'Noto Serif SC', serif;
   letter-spacing: 0.04em;
   text-shadow:
-    0 2px 4px rgba(0, 0, 0, 0.92),
-    0 0 14px rgba(214, 169, 84, 0.26);
+    0 2px 4px rgba(0, 0, 0, 0.94),
+    0 0 14px rgba(220, 169, 76, 0.28);
 }
 
 .gilded-num {
@@ -126,68 +160,230 @@ canvas {
 }
 
 .gilded-parchment-map {
-  background-color: #1b1511;
+  background-color: #131012;
   background-image:
-    radial-gradient(circle at 50% 45%, rgba(138, 102, 54, 0.15) 0%, rgba(16, 12, 9, 0.78) 82%),
-    linear-gradient(rgba(214, 169, 84, 0.05) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(214, 169, 84, 0.05) 1px, transparent 1px);
-  background-size: 100% 100%, 16px 16px, 16px 16px;
+    radial-gradient(circle at 50% 45%, rgba(146, 106, 52, 0.15) 0%, rgba(10, 8, 10, 0.86) 82%),
+    linear-gradient(rgba(220, 169, 76, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(220, 169, 76, 0.06) 1px, transparent 1px);
+  background-size: 100% 100%, 14px 14px, 14px 14px;
 }
 
-/* ======================== GPU-COMPOSITED GLOW & LIQUID EFFECTS ======================== */
-/* Keep box-shadow/border-color 100% static; animate ONLY opacity/transform on promoted layers! */
+/* ======================== HERO ENGINE MAGENTA / GOLD SYSTEM NOTICE ======================== */
 
-@keyframes darkgold-opacity-pulse {
+.mir-hero-notice-strip {
+  background: linear-gradient(
+    90deg,
+    rgba(12, 7, 14, 0.92) 0%,
+    rgba(56, 10, 38, 0.9) 20%,
+    rgba(72, 12, 48, 0.92) 50%,
+    rgba(56, 10, 38, 0.9) 80%,
+    rgba(12, 7, 14, 0.92) 100%
+  );
+  border: 1px solid rgba(236, 72, 153, 0.52);
+  box-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.78),
+    inset 0 1px 0 rgba(255, 196, 232, 0.22);
+}
+
+.mir-hero-magenta-badge {
+  background: linear-gradient(180deg, #e6007a 0%, #9e0054 100%);
+  border: 1px solid rgba(255, 214, 238, 0.72);
+  color: #fff5fb;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
+}
+
+/* ======================== TEN-COLOR PRISMATIC CHROME (GPU OPACITY ONLY) ======================== */
+/* Static multi-stop prismatic gradients (#ffe066, #ff2e93, #00f0ff, #10f59a, #a855f7, #ffe066) */
+
+@keyframes prismatic-opacity-pulse {
   0%,
   100% {
-    opacity: 0.2;
+    opacity: 0.26;
   }
   50% {
-    opacity: 0.95;
+    opacity: 0.96;
   }
 }
 
-:where(.darkgold-glow) {
+:where(.darkgold-glow, .ciying-prismatic-socket, .ciying-tooltip-prismatic, .ciying-prismatic-banner) {
   position: relative;
 }
 
-.darkgold-glow {
-  border-color: #e5a336;
+.darkgold-glow,
+.ciying-prismatic-socket {
+  border: 1.5px solid transparent;
+  background:
+    radial-gradient(
+        circle at 50% 35%,
+        rgba(255, 224, 102, 0.16) 0%,
+        rgba(255, 46, 147, 0.11) 42%,
+        rgba(0, 240, 255, 0.07) 70%,
+        rgba(12, 8, 14, 0) 100%
+      )
+      padding-box,
+    linear-gradient(180deg, #1c131d 0%, #120c14 55%, #0b080d 100%) padding-box,
+    linear-gradient(
+        135deg,
+        #ffe066 0%,
+        #ff2e93 22%,
+        #00f0ff 45%,
+        #10f59a 67%,
+        #a855f7 85%,
+        #ffe066 100%
+      )
+      border-box;
   box-shadow:
-    0 0 14px rgba(245, 158, 11, 0.48),
-    0 0 4px rgba(124, 45, 18, 0.85),
-    inset 0 1px 0 rgba(254, 243, 199, 0.45),
-    inset 0 0 12px rgba(124, 45, 18, 0.72);
+    0 0 15px rgba(255, 46, 147, 0.34),
+    0 0 8px rgba(0, 240, 255, 0.24),
+    inset 0 1px 0 rgba(255, 248, 214, 0.46),
+    inset 0 0 12px rgba(0, 0, 0, 0.62);
 }
 
-.darkgold-glow::after {
+.darkgold-glow::after,
+.ciying-prismatic-socket::after {
   content: '';
   position: absolute;
-  inset: -1px;
+  inset: -1.5px;
   border-radius: inherit;
   pointer-events: none;
-  border: 1px solid rgba(253, 230, 138, 0.85);
-  box-shadow:
-    0 0 18px rgba(251, 191, 36, 0.65),
-    inset 0 0 12px rgba(245, 158, 11, 0.35);
+  border: 1.5px solid transparent;
+  background: linear-gradient(
+      315deg,
+      #ffe066 0%,
+      #00f0ff 24%,
+      #ff2e93 50%,
+      #10f59a 74%,
+      #a855f7 90%,
+      #ffe066 100%
+    )
+    border-box;
+  -webkit-mask:
+    linear-gradient(#fff 0 0) padding-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) padding-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
   transform: translateZ(0);
   will-change: opacity;
-  animation: darkgold-opacity-pulse 2.2s ease-in-out infinite;
+  animation: prismatic-opacity-pulse 1.8s ease-in-out infinite;
 }
 
-.gilded-orb-liquid {
+.ciying-tooltip-prismatic {
+  border: 2px solid transparent;
   background:
-    radial-gradient(circle at 32% 28%, rgba(255, 160, 140, 0.72) 0%, rgba(220, 38, 38, 0.95) 42%, rgba(127, 20, 20, 0.98) 78%, rgba(69, 10, 10, 1) 100%);
+    linear-gradient(180deg, #19111b 0%, #0a070d 100%) padding-box,
+    linear-gradient(
+        135deg,
+        #ffe066 0%,
+        #ff2e93 20%,
+        #00f0ff 42%,
+        #10f59a 64%,
+        #a855f7 84%,
+        #ffe066 100%
+      )
+      border-box;
   box-shadow:
-    inset 0 4px 10px rgba(255, 195, 175, 0.32),
-    inset 0 -8px 14px rgba(45, 4, 6, 0.85);
-  will-change: transform;
+    0 22px 52px rgba(0, 0, 0, 0.92),
+    0 0 22px rgba(255, 46, 147, 0.34),
+    0 0 12px rgba(0, 240, 255, 0.25),
+    inset 0 1px 0 rgba(255, 248, 214, 0.45);
+}
+
+.ciying-tooltip-prismatic::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  pointer-events: none;
+  border: 2px solid transparent;
+  background: linear-gradient(
+      305deg,
+      #ffe066 0%,
+      #10f59a 24%,
+      #00f0ff 48%,
+      #a855f7 72%,
+      #ff2e93 88%,
+      #ffe066 100%
+    )
+    border-box;
+  -webkit-mask:
+    linear-gradient(#fff 0 0) padding-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) padding-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  transform: translateZ(0);
+  will-change: opacity;
+  animation: prismatic-opacity-pulse 1.6s ease-in-out infinite;
+}
+
+.ciying-prismatic-banner {
+  border: 1.5px solid transparent;
+  background:
+    linear-gradient(
+        90deg,
+        #130b14 0%,
+        #3d1128 24%,
+        #1b0f1e 50%,
+        #102936 76%,
+        #130b14 100%
+      )
+      padding-box,
+    linear-gradient(
+        90deg,
+        #ffe066 0%,
+        #ff2e93 25%,
+        #00f0ff 50%,
+        #10f59a 75%,
+        #a855f7 90%,
+        #ffe066 100%
+      )
+      border-box;
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.88),
+    0 0 18px rgba(255, 46, 147, 0.35);
+}
+
+/* SPACE 十彩合击 Centerpiece Button */
+:where(.ciying-awakening-btn) {
+  position: relative;
+}
+
+.ciying-awakening-btn {
+  border: 2.5px solid transparent;
+  background:
+    radial-gradient(
+        circle at 50% 38%,
+        #db9a25 0%,
+        #b8256e 48%,
+        #261240 84%,
+        #0f0912 100%
+      )
+      padding-box,
+    linear-gradient(
+        135deg,
+        #ffe066 0%,
+        #ff2e93 22%,
+        #00f0ff 46%,
+        #10f59a 68%,
+        #a855f7 86%,
+        #ffe066 100%
+      )
+      border-box;
+  box-shadow:
+    0 0 22px rgba(255, 208, 70, 0.55),
+    0 0 14px rgba(255, 46, 147, 0.45),
+    inset 0 0 14px rgba(255, 240, 185, 0.38);
 }
 
 @keyframes awakening-blaze-gpu {
   0%,
   100% {
-    opacity: 0.42;
+    opacity: 0.38;
     transform: translateZ(0) scale(0.98);
   }
   50% {
@@ -196,36 +392,112 @@ canvas {
   }
 }
 
-:where(.gilded-awakening-blaze) {
-  position: relative;
-}
-
-.gilded-awakening-blaze {
-  box-shadow:
-    0 0 20px rgba(245, 158, 11, 0.72),
-    inset 0 0 16px rgba(254, 240, 138, 0.45);
-}
-
+.ciying-awakening-btn-ready::after,
 .gilded-awakening-blaze::after {
   content: '';
   position: absolute;
   inset: -4px;
   border-radius: inherit;
   pointer-events: none;
-  border: 2px solid rgba(253, 224, 71, 0.88);
-  box-shadow:
-    0 0 24px rgba(251, 146, 60, 0.82),
-    0 0 12px rgba(239, 68, 68, 0.62);
+  border: 2px solid transparent;
+  background: linear-gradient(
+      135deg,
+      #ffe066 0%,
+      #ff2e93 24%,
+      #00f0ff 48%,
+      #10f59a 72%,
+      #a855f7 88%,
+      #ffe066 100%
+    )
+    border-box;
+  -webkit-mask:
+    linear-gradient(#fff 0 0) padding-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) padding-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
   transform: translateZ(0);
   will-change: transform, opacity;
-  animation: awakening-blaze-gpu 1.5s ease-in-out infinite;
+  animation: awakening-blaze-gpu 1.4s ease-in-out infinite;
+}
+
+/* ======================== DUAL-ORB LIQUID GLOBES (GPU TRANSFORM ONLY) ======================== */
+
+.gilded-orb-liquid,
+.mir-orb-hp-liquid {
+  background: radial-gradient(
+    circle at 34% 26%,
+    rgba(255, 168, 152, 0.84) 0%,
+    rgba(228, 30, 42, 0.96) 40%,
+    rgba(136, 14, 22, 0.98) 76%,
+    rgba(58, 6, 10, 1) 100%
+  );
+  box-shadow:
+    inset 0 4px 10px rgba(255, 205, 185, 0.36),
+    inset 0 -8px 14px rgba(36, 3, 6, 0.88);
+  will-change: transform;
+}
+
+.mir-orb-mp-sapphire {
+  background: radial-gradient(
+    circle at 34% 26%,
+    rgba(165, 243, 255, 0.84) 0%,
+    rgba(14, 148, 236, 0.95) 38%,
+    rgba(29, 64, 176, 0.98) 75%,
+    rgba(12, 20, 68, 1) 100%
+  );
+  box-shadow:
+    inset 0 4px 10px rgba(186, 238, 255, 0.38),
+    inset 0 -8px 14px rgba(7, 12, 42, 0.9);
+  will-change: transform;
+}
+
+@keyframes orb-prismatic-spin {
+  0% {
+    transform: translateZ(0) rotate(0deg) scale(1.15);
+  }
+  100% {
+    transform: translateZ(0) rotate(360deg) scale(1.15);
+  }
+}
+
+.mir-orb-mp-prismatic {
+  background: radial-gradient(
+    circle at 36% 28%,
+    rgba(255, 248, 198, 0.96) 0%,
+    rgba(255, 208, 72, 0.9) 24%,
+    rgba(255, 46, 147, 0.88) 52%,
+    rgba(0, 224, 255, 0.88) 78%,
+    rgba(88, 28, 135, 0.98) 100%
+  );
+  box-shadow:
+    inset 0 4px 12px rgba(255, 252, 220, 0.55),
+    inset 0 -8px 14px rgba(42, 10, 56, 0.82);
+  will-change: transform;
+}
+
+.mir-orb-prismatic-vortex {
+  background: conic-gradient(
+    from 0deg,
+    rgba(255, 224, 102, 0.65),
+    rgba(255, 46, 147, 0.6),
+    rgba(0, 240, 255, 0.65),
+    rgba(16, 245, 154, 0.58),
+    rgba(168, 85, 247, 0.65),
+    rgba(255, 224, 102, 0.65)
+  );
+  transform: translateZ(0);
+  will-change: transform;
+  animation: orb-prismatic-spin 3.2s linear infinite;
 }
 
 /* ======================== DARK GILDED CUSTOM SCROLLBARS ======================== */
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(168, 124, 56, 0.65) rgba(14, 10, 8, 0.85);
+  scrollbar-color: rgba(182, 134, 58, 0.68) rgba(12, 9, 10, 0.88);
 }
 
 *::-webkit-scrollbar {
@@ -234,16 +506,16 @@ canvas {
 }
 
 *::-webkit-scrollbar-track {
-  background: rgba(14, 10, 8, 0.85);
+  background: rgba(12, 9, 10, 0.88);
   border-radius: 999px;
 }
 
 *::-webkit-scrollbar-thumb {
-  background: linear-gradient(180deg, #b88a3e 0%, #6d4d22 100%);
-  border: 1px solid rgba(247, 222, 154, 0.25);
+  background: linear-gradient(180deg, #c69442 0%, #704e20 100%);
+  border: 1px solid rgba(255, 230, 153, 0.28);
   border-radius: 999px;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: linear-gradient(180deg, #e0b35c 0%, #8f652b 100%);
+  background: linear-gradient(180deg, #e8ba5e 0%, #94682b 100%);
 }
