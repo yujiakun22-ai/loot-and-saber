@@ -22,9 +22,13 @@ export interface HudOverlayProps {
   snapshot: UiSnapshot;
   isEquipmentOpen: boolean;
   nearbyTownStation?: NearbyTownStation | null;
+  audioMuted?: boolean;
+  onToggleAudioMute?: () => void;
+  onOpenSettings?: () => void;
   onToggleEquipment: () => void;
   onOpenTownTab?: (tab: TownModalTab) => void;
   onEnterTown?: () => void;
+  onAdvanceEndlessFloor?: () => void;
   onToggleAutoAttack: () => void;
   onToggleAutoSkillQ: () => void;
   onRestartDungeon: () => void;
@@ -32,7 +36,6 @@ export interface HudOverlayProps {
   onTriggerWeaponSkill: () => void;
   onTriggerAwakening: () => void;
   onQuickEquip: (uid: string) => void;
-  onSpawnTestLootBurst?: () => void;
 }
 
 export interface UpgradeCandidate {
@@ -226,9 +229,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
     snapshot,
     isEquipmentOpen,
     nearbyTownStation,
+    audioMuted = false,
+    onToggleAudioMute,
+    onOpenSettings,
     onToggleEquipment,
     onOpenTownTab,
     onEnterTown,
+    onAdvanceEndlessFloor,
     onToggleAutoAttack,
     onToggleAutoSkillQ,
     onRestartDungeon,
@@ -236,11 +243,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
     onTriggerWeaponSkill,
     onTriggerAwakening,
     onQuickEquip,
-    onSpawnTestLootBurst,
   }) => {
     const [dismissedUpgradeUid, setDismissedUpgradeUid] = useState<string | null>(null);
 
     const isTown = snapshot.mode === 'town';
+    const isEndless = snapshot.mode === 'endless';
     const hpPct = Math.max(
       0,
       Math.min(100, (snapshot.playerHp / Math.max(1, snapshot.playerMaxHp)) * 100),
@@ -310,6 +317,25 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
                     安全区
                   </span>
                 </div>
+              ) : isEndless ? (
+                <>
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      data-testid="endless-floor-badge"
+                      className="truncate font-extrabold text-violet-200"
+                    >
+                      🌌 无尽深渊 · 第 B{snapshot.endlessFloor} 层
+                    </span>
+                    <span className="shrink-0 rounded bg-violet-500/25 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                      最高 B{snapshot.highestEndlessFloor}F
+                    </span>
+                  </div>
+                  {room && (
+                    <span className="shrink-0 font-mono text-[10px] text-slate-300">
+                      {room.cleared ? '✦ 已通关' : `敌军 ${room.enemiesRemaining}`}
+                    </span>
+                  )}
+                </>
               ) : (
                 <>
                   <div className="flex min-w-0 items-center gap-1.5">
@@ -467,7 +493,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
               </button>
             )}
 
-            {!isTown && (
+            {!isTown && !isEndless && (
               <button
                 type="button"
                 data-ui-interactive="true"
@@ -475,18 +501,6 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
                 className="cursor-pointer rounded-lg border border-slate-500/50 bg-slate-900/85 px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-slate-300 hover:bg-slate-800"
               >
                 ↻ 重新开刷
-              </button>
-            )}
-
-            {onSpawnTestLootBurst && (
-              <button
-                type="button"
-                data-ui-interactive="true"
-                onClick={onSpawnTestLootBurst}
-                title="生成一组全 7 阶测试光柱掉落"
-                className="cursor-pointer rounded-lg border border-fuchsia-400/50 bg-fuchsia-500/18 px-2 py-1 text-[11px] font-bold text-fuchsia-200 transition hover:bg-fuchsia-500/30"
-              >
-                ✦ 试爆光柱
               </button>
             )}
           </div>
@@ -606,9 +620,40 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
           )}
         </div>
 
-        {/* ======================== TOP-RIGHT: MINIMAP & PERF TELEMETRY ======================== */}
+        {/* ======================== TOP-RIGHT: AUDIO/SETTINGS, MINIMAP & PERF TELEMETRY ======================== */}
         <div className="pointer-events-auto absolute top-3 right-3 flex flex-col items-end gap-2">
-          {!isTown && room && room.gridRooms.length > 0 && (
+          {/* Compact Audio & Settings Controls */}
+          <div className="flex items-center gap-1.5">
+            {onToggleAudioMute && (
+              <button
+                type="button"
+                data-ui-interactive="true"
+                data-testid="audio-toggle-btn"
+                title={audioMuted ? '点击开启音效' : '点击静音'}
+                onClick={onToggleAudioMute}
+                className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-bold shadow-md backdrop-blur-md transition ${
+                  audioMuted
+                    ? 'border-rose-500/50 bg-slate-950/90 text-rose-300 hover:border-rose-400'
+                    : 'border-amber-500/35 bg-[#0b0f1a]/90 text-amber-200 hover:border-amber-400'
+                }`}
+              >
+                {audioMuted ? '🔇 静音' : '🔊 音效'}
+              </button>
+            )}
+            {onOpenSettings && (
+              <button
+                type="button"
+                data-ui-interactive="true"
+                data-testid="settings-btn"
+                onClick={onOpenSettings}
+                className="cursor-pointer rounded-lg border border-slate-600/60 bg-[#0b0f1a]/90 px-2.5 py-1 text-xs font-bold text-slate-200 shadow-md backdrop-blur-md transition hover:border-cyan-400 hover:text-cyan-200"
+              >
+                ⚙️ 存档/设置
+              </button>
+            )}
+          </div>
+
+          {!isTown && !isEndless && room && room.gridRooms.length > 0 && (
             <MinimapWidget
               rooms={room.gridRooms}
               cleared={room.cleared}
@@ -637,8 +682,24 @@ export const HudOverlay: React.FC<HudOverlayProps> = React.memo(
           </div>
         </div>
 
-        {/* ======================== BOTTOM-CENTER: STATION PROMPT, QUICK EQUIP & SKILL BAR ======================== */}
+        {/* ======================== BOTTOM-CENTER: STATION PROMPT, ENDLESS NEXT, QUICK EQUIP & SKILL BAR ======================== */}
         <div className="pointer-events-none absolute bottom-3 left-1/2 flex -translate-x-1/2 flex-col items-center gap-2">
+          {/* Endless Abyss Next Floor Quick Advance */}
+          {isEndless && room?.cleared && onAdvanceEndlessFloor && (
+            <button
+              type="button"
+              data-ui-interactive="true"
+              data-testid="next-endless-floor-btn"
+              onClick={onAdvanceEndlessFloor}
+              className="darkgold-glow pointer-events-auto flex cursor-pointer items-center gap-2 rounded-full border-2 border-amber-400 bg-gradient-to-r from-violet-600 via-fuchsia-600 to-amber-500 px-5 py-2 text-xs font-black text-white shadow-[0_0_24px_rgba(167,139,250,0.65)] transition hover:scale-105"
+            >
+              <span>⚡ 本层已清空！立即进入第 B{snapshot.endlessFloor + 1} 层</span>
+              <span className="rounded bg-black/30 px-1.5 py-0.5 text-[10px]">
+                或穿过北方传送门
+              </span>
+            </button>
+          )}
+
           {/* In-World Town Station [F] Prompt */}
           {isTown && nearbyTownStation && onOpenTownTab && (
             <button

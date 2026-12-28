@@ -14,4 +14,6 @@ export type {
   TownModalTab,
   TownModalsProps,
 } from './TownModals';
+export { SettingsSaveModal } from './SettingsSaveModal';
+export type { SettingsSaveModalProps, VfxQualityMode } from './SettingsSaveModal';
 export { ItemIconSvg, itemToIconProps, getRarityCardStyle, ROOM_TYPE_LABELS } from './itemVisuals';

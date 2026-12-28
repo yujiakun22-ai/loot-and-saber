@@ -214,43 +214,133 @@ function drawEnemyBody(
       break;
     }
 
-    case 'necromancer':
-    case 'boss_death_lord': {
-      const isLord = type === 'boss_death_lord';
+    case 'necromancer': {
       // Hooded dark violet warlock + glowing arcane skull staff
       body.poly([-14 * s, 11 * s, -11 * s, -12 * s, 0, -28 * s, 11 * s, -12 * s, 14 * s, 11 * s])
-        .fill({ color: isLord ? 0x1e1038 : 0x3b0764 })
-        .stroke({ color: isLord ? 0xf43f5e : 0xa855f7, width: 2.2 });
+        .fill({ color: 0x3b0764 })
+        .stroke({ color: 0xa855f7, width: 2.2 });
       // Shadowed face under hood + piercing glowing eyes
       body.circle(0, -15 * s, 8.5 * s).fill({ color: 0x07040d });
-      body.circle(-3.2 * s, -15 * s, 2.1 * s).fill({ color: isLord ? 0xf43f5e : 0x2dd4bf });
-      body.circle(3.8 * s, -15 * s, 2.1 * s).fill({ color: isLord ? 0xf43f5e : 0x2dd4bf });
+      body.circle(-3.2 * s, -15 * s, 2.1 * s).fill({ color: 0x2dd4bf });
+      body.circle(3.8 * s, -15 * s, 2.1 * s).fill({ color: 0x2dd4bf });
       // Staff with pulsing eldritch orb
       body.moveTo(14 * s, 10 * s).lineTo(16 * s, -22 * s).stroke({ color: 0x78716c, width: 3.2 * s });
-      body.circle(16 * s, -24 * s, 5.2 * s).fill({ color: isLord ? 0xf43f5e : 0x4ade80 });
+      body.circle(16 * s, -24 * s, 5.2 * s).fill({ color: 0x4ade80 });
       body.circle(16 * s, -24 * s, 2.4 * s).fill({ color: 0xffffff });
 
       flash.poly([-14 * s, 11 * s, -11 * s, -12 * s, 0, -28 * s, 11 * s, -12 * s, 14 * s, 11 * s]).fill({ color: 0xffffff });
       break;
     }
 
-    case 'dragon_guard':
-    case 'lava_drake':
+    case 'thunder_golem': {
+      // Heavy indigo-gold runic stone colossus with crackling electric shoulders!
+      body.roundRect(-15 * s, -12 * s, 30 * s, 24 * s, 6 * s)
+        .fill({ color: 0x312e81 })
+        .stroke({ color: 0x818cf8, width: 2.4 });
+      // Floating rocky thunder shoulder boulders
+      body.poly([-14 * s, -14 * s, -25 * s, -19 * s, -23 * s, -4 * s, -13 * s, -3 * s])
+        .fill({ color: 0x1e1b4b }).stroke({ color: 0xfacc15, width: 2.0 });
+      body.poly([14 * s, -14 * s, 25 * s, -19 * s, 23 * s, -4 * s, 13 * s, -3 * s])
+        .fill({ color: 0x1e1b4b }).stroke({ color: 0xfacc15, width: 2.0 });
+      // Carved stone head + electric visor
+      body.roundRect(-10 * s, -27 * s, 20 * s, 15 * s, 4 * s)
+        .fill({ color: 0x4338ca }).stroke({ color: 0xfacc15, width: 1.8 });
+      body.roundRect(-7 * s, -22 * s, 14 * s, 4.2 * s, 2 * s).fill({ color: 0xfef08a });
+      // Lightning bolt vein down chest
+      body.moveTo(-2 * s, -9 * s).lineTo(4 * s, -2 * s).lineTo(-2 * s, 1 * s).lineTo(4 * s, 9 * s)
+        .stroke({ color: 0xfacc15, width: 2.8 * s, cap: 'round' });
+
+      flash.roundRect(-16 * s, -28 * s, 32 * s, 40 * s, 6 * s).fill({ color: 0xffffff });
+      break;
+    }
+
+    case 'lava_drake': {
+      // Winged volcanic fire-drake with ember wings & curled magma tail
+      body.poly([-8 * s, -10 * s, -27 * s, -24 * s, -24 * s, -6 * s, -10 * s, 0])
+        .fill({ color: 0x991b1b }).stroke({ color: 0xff6b2c, width: 2.0 });
+      body.poly([8 * s, -10 * s, 27 * s, -24 * s, 24 * s, -6 * s, 10 * s, 0])
+        .fill({ color: 0x991b1b }).stroke({ color: 0xff6b2c, width: 2.0 });
+      body.moveTo(-6 * s, 7 * s).quadraticCurveTo(-20 * s, 12 * s, -22 * s, -2 * s)
+        .stroke({ color: 0xb91c1c, width: 4.2 * s, cap: 'round' });
+      body.roundRect(-11 * s, -10 * s, 22 * s, 19 * s, 7 * s)
+        .fill({ color: 0xdc2626 }).stroke({ color: 0xf59e0b, width: 2.0 });
+      body.circle(0, -1 * s, 4.2 * s).fill({ color: 0xff6b2c });
+      body.circle(0, -18 * s, 10.5 * s).fill({ color: 0xb91c1c }).stroke({ color: 0xf59e0b, width: 2.0 });
+      body.poly([-6 * s, -25 * s, -13 * s, -34 * s, -3 * s, -26 * s]).fill({ color: 0xfde047 });
+      body.poly([6 * s, -25 * s, 13 * s, -34 * s, 3 * s, -26 * s]).fill({ color: 0xfde047 });
+      body.ellipse(-3.5 * s, -18 * s, 2.5 * s, 1.8 * s).fill({ color: 0xfef08a });
+      body.ellipse(4.5 * s, -18 * s, 2.5 * s, 1.8 * s).fill({ color: 0xfef08a });
+
+      flash.circle(0, -17 * s, 12 * s).fill({ color: 0xffffff });
+      flash.roundRect(-12 * s, -10 * s, 24 * s, 20 * s, 7 * s).fill({ color: 0xffffff });
+      break;
+    }
+
+    case 'energy_construct': {
+      // Hovering dark-alloy sci-fi astral guardian with cyan reactor core & plasma blades
+      body.poly([-13 * s, -12 * s, 13 * s, -12 * s, 10 * s, 11 * s, -10 * s, 11 * s])
+        .fill({ color: 0x0f172a }).stroke({ color: 0x00f5ff, width: 2.2 });
+      // Floating plasma arm-blades
+      body.poly([-15 * s, -7 * s, -25 * s, -14 * s, -21 * s, 4 * s]).fill({ color: 0x00f5ff, alpha: 0.85 });
+      body.poly([15 * s, -7 * s, 25 * s, -14 * s, 21 * s, 4 * s]).fill({ color: 0xc026d3, alpha: 0.85 });
+      // Angular cyber head & visor
+      body.poly([-10 * s, -15 * s, -7 * s, -28 * s, 7 * s, -28 * s, 10 * s, -15 * s])
+        .fill({ color: 0x1e293b }).stroke({ color: 0x00f5ff, width: 2.0 });
+      body.roundRect(-7 * s, -23 * s, 14 * s, 4 * s, 2 * s).fill({ color: 0x00f5ff });
+      // Reactor core
+      body.circle(0, -1 * s, 5 * s).fill({ color: 0x00f5ff });
+      body.circle(0, -1 * s, 2.4 * s).fill({ color: 0xffffff });
+
+      flash.roundRect(-14 * s, -28 * s, 28 * s, 39 * s, 6 * s).fill({ color: 0xffffff });
+      break;
+    }
+
+    case 'laser_sentry': {
+      // Hovering cyber security drone sphere with orbiting fins & blazing targeting laser eye!
+      body.poly([-15 * s, -12 * s, -24 * s, -18 * s, -21 * s, -2 * s]).fill({ color: 0x334155 }).stroke({ color: 0xc026d3, width: 1.8 });
+      body.poly([15 * s, -12 * s, 24 * s, -18 * s, 21 * s, -2 * s]).fill({ color: 0x334155 }).stroke({ color: 0x00f5ff, width: 1.8 });
+      body.circle(0, -11 * s, 13.5 * s).fill({ color: 0x0f172a }).stroke({ color: 0x00f5ff, width: 2.4 });
+      body.circle(0, -11 * s, 8.5 * s).stroke({ color: 0xc026d3, width: 1.6 });
+      // Glowing laser optic lens
+      body.circle(3 * s, -11 * s, 5.2 * s).fill({ color: 0xf43f5e });
+      body.circle(3 * s, -11 * s, 2.4 * s).fill({ color: 0xffffff });
+
+      flash.circle(0, -11 * s, 14.5 * s).fill({ color: 0xffffff });
+      break;
+    }
+
     case 'elemental_wyrm': {
-      // Armored crimson draconian warrior with sweeping horns & molten weapon
-      const primary = type === 'elemental_wyrm' ? 0x0284c7 : 0x991b1b;
-      const trim = type === 'elemental_wyrm' ? 0x38bdf8 : 0xf59e0b;
-      body.roundRect(-13 * s, -9 * s, 26 * s, 20 * s, 6 * s).fill({ color: primary }).stroke({ color: trim, width: 2.2 });
-      // Head + curved dragon horns
-      body.circle(0, -19 * s, 12 * s).fill({ color: darkenHex(primary, 1.18) }).stroke({ color: trim, width: 2.0 });
-      body.poly([-8 * s, -26 * s, -19 * s, -37 * s, -12 * s, -22 * s]).fill({ color: trim });
-      body.poly([8 * s, -26 * s, 19 * s, -37 * s, 12 * s, -22 * s]).fill({ color: trim });
-      // Glowing molten eyes
+      // Serpentine crystalline sapphire-cyan & gold winged wyrm
+      body.poly([-9 * s, -12 * s, -30 * s, -26 * s, -24 * s, -4 * s, -9 * s, 2 * s])
+        .fill({ color: 0x0369a1, alpha: 0.92 }).stroke({ color: 0x38bdf8, width: 2.0 });
+      body.poly([9 * s, -12 * s, 30 * s, -26 * s, 24 * s, -4 * s, 9 * s, 2 * s])
+        .fill({ color: 0x0369a1, alpha: 0.92 }).stroke({ color: 0x38bdf8, width: 2.0 });
+      // Serpentine scaled body
+      body.moveTo(-4 * s, 11 * s).quadraticCurveTo(-18 * s, 3 * s, 0, -10 * s)
+        .stroke({ color: 0x0284c7, width: 11 * s, cap: 'round' });
+      body.circle(0, -3 * s, 4.5 * s).fill({ color: 0x7dd3fc });
+      body.circle(0, -19 * s, 11 * s).fill({ color: 0x0284c7 }).stroke({ color: 0x7dd3fc, width: 2.2 });
+      // Crystalline ice-gold crest horns
+      body.poly([-7 * s, -27 * s, -17 * s, -40 * s, -5 * s, -29 * s]).fill({ color: 0x38bdf8 });
+      body.poly([7 * s, -27 * s, 17 * s, -40 * s, 5 * s, -29 * s]).fill({ color: 0x38bdf8 });
+      body.ellipse(-4 * s, -19 * s, 2.5 * s, 1.8 * s).fill({ color: 0xfef08a });
+      body.ellipse(5 * s, -19 * s, 2.5 * s, 1.8 * s).fill({ color: 0xfef08a });
+
+      flash.circle(0, -19 * s, 12.5 * s).fill({ color: 0xffffff });
+      flash.roundRect(-12 * s, -11 * s, 24 * s, 21 * s, 8 * s).fill({ color: 0xffffff });
+      break;
+    }
+
+    case 'dragon_guard': {
+      // Armored crimson draconian warrior with sweeping horns & fiery halberd
+      body.roundRect(-13 * s, -9 * s, 26 * s, 20 * s, 6 * s).fill({ color: 0x991b1b }).stroke({ color: 0xf59e0b, width: 2.2 });
+      body.circle(0, -19 * s, 12 * s).fill({ color: 0xb91c1c }).stroke({ color: 0xf59e0b, width: 2.0 });
+      body.poly([-8 * s, -26 * s, -19 * s, -37 * s, -12 * s, -22 * s]).fill({ color: 0xf59e0b });
+      body.poly([8 * s, -26 * s, 19 * s, -37 * s, 12 * s, -22 * s]).fill({ color: 0xf59e0b });
       body.ellipse(-4 * s, -19 * s, 2.8 * s, 1.8 * s).fill({ color: 0xfef08a });
       body.ellipse(5 * s, -19 * s, 2.8 * s, 1.8 * s).fill({ color: 0xfef08a });
-      // Fiery halberd
       body.moveTo(14 * s, 10 * s).lineTo(18 * s, -26 * s).stroke({ color: 0x451a03, width: 3 * s });
-      body.poly([18 * s, -31 * s, 27 * s, -20 * s, 18 * s, -14 * s]).fill({ color: trim });
+      body.poly([18 * s, -31 * s, 27 * s, -20 * s, 18 * s, -14 * s]).fill({ color: 0xf59e0b });
 
       flash.circle(0, -18 * s, 13 * s).fill({ color: 0xffffff });
       flash.roundRect(-13 * s, -9 * s, 26 * s, 20 * s, 6 * s).fill({ color: 0xffffff });
@@ -258,7 +348,11 @@ function drawEnemyBody(
     }
 
     case 'boss_goblin_king': {
-      // Imposing Golden Goblin King Boss with royal crimson cape, giant jeweled crown & war mace!
+      // Imposing Golden Goblin King Boss with royal crimson cape, giant jeweled crown, gold sack & war mace!
+      // Overflowing treasure sack slung behind left side
+      body.circle(-20 * s, 2 * s, 11 * s).fill({ color: 0xb45309 }).stroke({ color: 0xfbbf24, width: 2.2 });
+      body.circle(-21 * s, -7 * s, 4.5 * s).fill({ color: 0xfde047 });
+      body.circle(-16 * s, -5 * s, 3.5 * s).fill({ color: 0x34d399 });
       // Royal crimson cape behind
       body.poly([-20 * s, -16 * s, 20 * s, -16 * s, 27 * s, 15 * s, -27 * s, 15 * s])
         .fill({ color: 0x991b1b })
@@ -272,7 +366,7 @@ function drawEnemyBody(
       body.poly([-14 * s, -22 * s, -30 * s, -29 * s, -13 * s, -14 * s]).fill({ color: 0x4d7c0f }).stroke({ color: 0xfbbf24, width: 1.8 });
       body.poly([14 * s, -22 * s, 30 * s, -29 * s, 13 * s, -14 * s]).fill({ color: 0x4d7c0f }).stroke({ color: 0xfbbf24, width: 1.8 });
       body.circle(0, -22 * s, 14.5 * s).fill({ color: 0x65a30d }).stroke({ color: 0x1a2e05, width: 2.2 });
-      // Glowing greedy golden eyes + fanged grin
+      // Glowing greedy golden eyes
       body.ellipse(-5 * s, -22 * s, 3.2 * s, 2.2 * s).fill({ color: 0xfef08a });
       body.ellipse(6 * s, -22 * s, 3.2 * s, 2.2 * s).fill({ color: 0xfef08a });
       // Giant golden emerald crown!
@@ -286,6 +380,109 @@ function drawEnemyBody(
 
       flash.circle(0, -21 * s, 16 * s).fill({ color: 0xffffff });
       flash.roundRect(-18 * s, -13 * s, 36 * s, 27 * s, 9 * s).fill({ color: 0xffffff });
+      break;
+    }
+
+    case 'boss_death_lord': {
+      // Towering Hooded Spectral Undead Reaper Lord with massive glowing purple-crimson Soul Scythe!
+      body.poly([-24 * s, 16 * s, -17 * s, -16 * s, 0, -38 * s, 17 * s, -16 * s, 24 * s, 16 * s, 10 * s, 10 * s, 0, 18 * s, -10 * s, 10 * s])
+        .fill({ color: 0x160a2e })
+        .stroke({ color: 0xa855f7, width: 2.8 });
+      // Spectral horned skull under deep hood
+      body.circle(0, -22 * s, 11.5 * s).fill({ color: 0x07040d });
+      body.circle(0, -21 * s, 8.5 * s).fill({ color: 0xe2e8f0, alpha: 0.92 });
+      body.poly([-8 * s, -28 * s, -19 * s, -42 * s, -11 * s, -25 * s]).fill({ color: 0xc084fc });
+      body.poly([8 * s, -28 * s, 19 * s, -42 * s, 11 * s, -25 * s]).fill({ color: 0xc084fc });
+      // Piercing crimson-violet soul eyes
+      body.circle(-3.5 * s, -22 * s, 2.5 * s).fill({ color: 0xf43f5e });
+      body.circle(4 * s, -22 * s, 2.5 * s).fill({ color: 0xf43f5e });
+      // Massive floating purple-crimson Soul Scythe!
+      body.moveTo(18 * s, 16 * s).lineTo(25 * s, -34 * s).stroke({ color: 0x334155, width: 4.5 * s, cap: 'round' });
+      body.poly([25 * s, -34 * s, 5 * s, -44 * s, -12 * s, -34 * s, 6 * s, -33 * s, 21 * s, -25 * s])
+        .fill({ color: 0xa855f7, alpha: 0.92 })
+        .stroke({ color: 0xf43f5e, width: 2.4 });
+      body.moveTo(22 * s, -33 * s).quadraticCurveTo(4 * s, -40 * s, -10 * s, -34 * s)
+        .stroke({ color: 0xffffff, width: 1.8 });
+
+      flash.poly([-22 * s, 15 * s, -16 * s, -16 * s, 0, -37 * s, 16 * s, -16 * s, 22 * s, 15 * s]).fill({ color: 0xffffff });
+      break;
+    }
+
+    case 'boss_storm_titan': {
+      // Massive Armored Thunder Colossus with crackling lightning shoulders & storm gauntlets!
+      body.roundRect(-20 * s, -15 * s, 40 * s, 30 * s, 8 * s)
+        .fill({ color: 0x1e1b4b })
+        .stroke({ color: 0xfacc15, width: 3.0 });
+      // Colossal winged thunder shoulder pauldrons
+      body.poly([-18 * s, -18 * s, -36 * s, -28 * s, -32 * s, -4 * s, -18 * s, -2 * s])
+        .fill({ color: 0x312e81 }).stroke({ color: 0xfacc15, width: 2.6 });
+      body.poly([18 * s, -18 * s, 36 * s, -28 * s, 32 * s, -4 * s, 18 * s, -2 * s])
+        .fill({ color: 0x312e81 }).stroke({ color: 0xfacc15, width: 2.6 });
+      // Crackling electric arcs on shoulders & chest core
+      body.moveTo(-31 * s, -22 * s).lineTo(-22 * s, -13 * s).lineTo(-27 * s, -9 * s).lineTo(-20 * s, -4 * s)
+        .stroke({ color: 0xfef08a, width: 2.6 });
+      body.moveTo(31 * s, -22 * s).lineTo(22 * s, -13 * s).lineTo(27 * s, -9 * s).lineTo(20 * s, -4 * s)
+        .stroke({ color: 0xfef08a, width: 2.6 });
+      body.circle(0, -2 * s, 7.5 * s).fill({ color: 0x818cf8 }).stroke({ color: 0xfef08a, width: 2.2 });
+      body.circle(0, -2 * s, 3.6 * s).fill({ color: 0xffffff });
+      // Horned Storm-God Crown Helm
+      body.circle(0, -26 * s, 13.5 * s).fill({ color: 0x312e81 }).stroke({ color: 0xfacc15, width: 2.4 });
+      body.poly([-11 * s, -32 * s, -25 * s, -46 * s, -16 * s, -28 * s]).fill({ color: 0xfacc15 });
+      body.poly([11 * s, -32 * s, 25 * s, -46 * s, 16 * s, -28 * s]).fill({ color: 0xfacc15 });
+      body.roundRect(-8 * s, -28 * s, 16 * s, 4.5 * s, 2 * s).fill({ color: 0xfef08a });
+
+      flash.roundRect(-22 * s, -38 * s, 44 * s, 53 * s, 8 * s).fill({ color: 0xffffff });
+      break;
+    }
+
+    case 'boss_sword_guardian': {
+      // Ethereal Jade-Gold Spectral Swordsman with flowing immortal robes & orbiting spectral swords!
+      // Glowing jade Bagua halo behind back
+      body.circle(0, -18 * s, 25 * s).stroke({ color: 0x2dd4bf, width: 2.8, alpha: 0.78 });
+      body.circle(0, -18 * s, 19 * s).stroke({ color: 0xfde047, width: 1.8, alpha: 0.72 });
+      // 4 spectral flying swords hovering at cardinal diagonals!
+      for (const [sx, sy] of [[-26, -34], [26, -34], [-28, 2], [28, 2]]) {
+        body.poly([sx * s, (sy - 12) * s, (sx + 3.5) * s, sy * s, sx * s, (sy + 10) * s, (sx - 3.5) * s, sy * s])
+          .fill({ color: 0x2dd4bf, alpha: 0.92 }).stroke({ color: 0xffffff, width: 1.4 });
+      }
+      // Flowing white-jade oriental immortal robes
+      body.poly([-15 * s, -14 * s, 15 * s, -14 * s, 21 * s, 16 * s, -21 * s, 16 * s])
+        .fill({ color: 0x0f766e }).stroke({ color: 0xfde047, width: 2.4 });
+      body.moveTo(-10 * s, -14 * s).lineTo(9 * s, 12 * s).stroke({ color: 0xfde047, width: 2.6 });
+      // Head + ornate jade-gold celestial crown
+      body.circle(0, -24 * s, 11.5 * s).fill({ color: 0xccfbf1 }).stroke({ color: 0x0f766e, width: 2.0 });
+      body.poly([0, -45 * s, 6 * s, -33 * s, 0, -30 * s, -6 * s, -33 * s]).fill({ color: 0x2dd4bf }).stroke({ color: 0xfde047, width: 1.8 });
+      body.moveTo(-18 * s, -33 * s).lineTo(18 * s, -33 * s).stroke({ color: 0xfde047, width: 2.6 });
+      body.ellipse(-4 * s, -24 * s, 2.6 * s, 1.8 * s).fill({ color: 0xfde047 });
+      body.ellipse(4.5 * s, -24 * s, 2.6 * s, 1.8 * s).fill({ color: 0xfde047 });
+
+      flash.circle(0, -22 * s, 14 * s).fill({ color: 0xffffff });
+      flash.poly([-18 * s, -14 * s, 18 * s, -14 * s, 22 * s, 16 * s, -22 * s, 16 * s]).fill({ color: 0xffffff });
+      break;
+    }
+
+    case 'boss_astral_mech': {
+      // Towering Sci-Fi Cyber Guardian Mech with cyan-magenta holographic thrusters & blazing laser core!
+      // Dual holographic cyber wing thrusters!
+      body.poly([-17 * s, -14 * s, -44 * s, -30 * s, -36 * s, -8 * s, -18 * s, -2 * s])
+        .fill({ color: 0x00f5ff, alpha: 0.72 }).stroke({ color: 0xffffff, width: 2.0 });
+      body.poly([17 * s, -14 * s, 44 * s, -30 * s, 36 * s, -8 * s, 18 * s, -2 * s])
+        .fill({ color: 0xc026d3, alpha: 0.72 }).stroke({ color: 0xffffff, width: 2.0 });
+      // Sleek titanium armored mech chassis
+      body.poly([-20 * s, -16 * s, 20 * s, -16 * s, 16 * s, 16 * s, -16 * s, 16 * s])
+        .fill({ color: 0x0f172a }).stroke({ color: 0x00f5ff, width: 2.8 });
+      // Twin plasma cannon shoulders
+      body.roundRect(-29 * s, -12 * s, 11 * s, 22 * s, 4 * s).fill({ color: 0x1e293b }).stroke({ color: 0x00f5ff, width: 2.0 });
+      body.roundRect(18 * s, -12 * s, 11 * s, 22 * s, 4 * s).fill({ color: 0x1e293b }).stroke({ color: 0xc026d3, width: 2.0 });
+      // Blazing cyber plasma core!
+      body.circle(0, -2 * s, 8.5 * s).fill({ color: 0x00f5ff, alpha: 0.9 });
+      body.circle(0, -2 * s, 4.5 * s).fill({ color: 0xffffff });
+      // Futuristic cyber head & neon wrap-around visor
+      body.roundRect(-13 * s, -35 * s, 26 * s, 18 * s, 8 * s).fill({ color: 0x1e293b }).stroke({ color: 0xc026d3, width: 2.2 });
+      body.roundRect(-10 * s, -28 * s, 20 * s, 5.5 * s, 2.5 * s).fill({ color: 0x00f5ff });
+      body.roundRect(-7 * s, -26.5 * s, 14 * s, 2.2 * s, 1 * s).fill({ color: 0xffffff });
+
+      flash.roundRect(-21 * s, -35 * s, 42 * s, 51 * s, 8 * s).fill({ color: 0xffffff });
       break;
     }
 
@@ -390,31 +587,6 @@ function drawEnemyBody(
       body.poly([7 * s, -35 * s, 15 * s, -45 * s, 10 * s, -34 * s]).fill({ color: 0xfde047 });
 
       flash.roundRect(-13 * s, -38 * s, 26 * s, 46 * s, 7 * s).fill({ color: 0xffffff });
-      break;
-    }
-
-    default: {
-      // Sci-fi / Thunder / Boss constructs (thunder_golem, energy_construct, laser_sentry, boss_storm_titan, boss_astral_mech, boss_sword_guardian)
-      const isCyber =
-        type === 'energy_construct' ||
-        type === 'laser_sentry' ||
-        type === 'boss_astral_mech';
-      const isLotus = type === 'boss_sword_guardian';
-      const bodyCol = isCyber ? 0x1e293b : isLotus ? 0x115e59 : 0x312e81;
-      const glowCol = isCyber ? 0x00f5ff : isLotus ? 0x2dd4bf : 0x818cf8;
-
-      body.roundRect(-13 * s, -13 * s, 26 * s, 24 * s, 6 * s)
-        .fill({ color: bodyCol })
-        .stroke({ color: glowCol, width: 2.2 });
-      body.circle(0, -21 * s, 11 * s)
-        .fill({ color: lightenHex(bodyCol, 0.14) })
-        .stroke({ color: glowCol, width: 2.0 });
-      body.roundRect(-7 * s, -23 * s, 14 * s, 4.5 * s, 2 * s).fill({ color: glowCol });
-      body.circle(0, -2 * s, 4.5 * s).fill({ color: glowCol });
-      body.circle(0, -2 * s, 2.2 * s).fill({ color: 0xffffff });
-
-      flash.circle(0, -21 * s, 12 * s).fill({ color: 0xffffff });
-      flash.roundRect(-14 * s, -14 * s, 28 * s, 26 * s, 6 * s).fill({ color: 0xffffff });
       break;
     }
   }
@@ -543,9 +715,11 @@ export class DungeonMapRenderer {
   private readonly arenaRuneRing: Sprite;
   private readonly treasureChestGfx = new Graphics();
   private readonly treasureGlow: Sprite;
+  private readonly treasureStar: Sprite;
   private readonly torchLayer = new Container();
   private readonly doorLayer = new Container();
   private readonly townStationLayer = new Container();
+  private readonly roomLabelLayer = new Container();
   private readonly telegraphLayer = new Container();
 
   private readonly torches: TorchNode[] = [];
@@ -587,13 +761,21 @@ export class DungeonMapRenderer {
     this.treasureGlow.blendMode = 'add';
     this.treasureGlow.visible = false;
 
+    this.treasureStar = new Sprite(atlas.star);
+    this.treasureStar.anchor.set(0.5);
+    this.treasureStar.blendMode = 'add';
+    this.treasureStar.tint = 0xfde047;
+    this.treasureStar.visible = false;
+
     this.floorLayer.addChild(
       this.roomStaticGfx,
       this.roomDecorGfx,
       this.arenaRuneGlow,
       this.arenaRuneRing,
+      this.roomLabelLayer,
       this.treasureGlow,
       this.treasureChestGfx,
+      this.treasureStar,
       this.townStationLayer,
       this.doorLayer,
       this.torchLayer,
@@ -606,31 +788,45 @@ export class DungeonMapRenderer {
     this.highlightedTownStationId = id;
   }
 
-  /** Builds the complete 2.5D stone room floor (or Scenic Safe Town Square), walls, torches & landmarks */
+  /** Explicitly updates the interactive Treasure Room chest opened state (pops lid open with gold flare) */
+  setTreasureChestOpened(opened: boolean): void {
+    if (!this.currentRoom || this.currentRoom.type !== 'treasure') return;
+    if (opened !== this.lastChestOpened) {
+      this.lastChestOpened = opened;
+      this.redrawTreasureChest(this.currentRoom.width * 0.5, this.currentRoom.height * 0.52, opened);
+    }
+  }
+
+  /** Builds the complete 2.5D themed room floor (5 Chapters, Endless Abyss, or Safe Town Square) */
   loadRoom(
     room: DungeonRoom,
     chapterId: DungeonChapterId,
     townStationOverrides?: readonly TownStationPoint[],
+    endlessFloorNumber?: number,
   ): void {
     this.currentRoom = room;
     this.lastChestOpened = Boolean(room.chestOpened);
 
     const isTown = room.type === 'town';
+    const isEndless = room.type === 'endless_arena';
     const chapter = CHAPTER_CONFIG[chapterId];
     const w = room.width;
     const h = room.height;
-    const floorBase = isTown ? 0x2a241f : chapter.floorColor;
-    const wallBase = isTown ? 0x4b3f34 : chapter.wallColor;
-    const accent = isTown ? 0xfbbf24 : chapter.ambientGlowColor;
+    const floorBase = isTown ? 0x2a241f : isEndless ? 0x131026 : chapter.floorColor;
+    const wallBase = isTown ? 0x4b3f34 : isEndless ? 0x261d4a : chapter.wallColor;
+    const accent = isTown ? 0xfbbf24 : isEndless ? 0xc084fc : chapter.ambientGlowColor;
 
-    // Reset dynamic children
+    // Reset dynamic children & clear any leftover floor telegraphs from previous room
     this.clearTorchesAndDoors();
+    this.clearTelegraphs();
     this.roomStaticGfx.clear();
     this.roomDecorGfx.clear();
     this.treasureChestGfx.clear();
     this.arenaRuneGlow.visible = false;
     this.arenaRuneRing.visible = false;
     this.treasureGlow.visible = false;
+    this.treasureStar.visible = false;
+    this.roomLabelLayer.visible = true;
 
     const g = this.roomStaticGfx;
 
@@ -660,14 +856,51 @@ export class DungeonMapRenderer {
           .lineTo(px + tw - 2, py + 2.5)
           .stroke({ color: lightenHex(floorBase, 0.14), width: 1.2, alpha: 0.45 });
 
-        // Occasional carved crack or chapter inlay
-        if (rnd > 0.83) {
-          g.moveTo(px + 14, py + 16)
-            .lineTo(px + 28, py + 28)
-            .lineTo(px + 38, py + 24)
-            .stroke({ color: darkenHex(floorBase, 0.42), width: 1.5, alpha: 0.7 });
-        } else if (rnd < 0.08 && (chapterId === 'ch4_astral_ruins' || chapterId === 'ch5_dragon_sanctum')) {
-          g.roundRect(px + 18, py + 18, 26, 26, 4).stroke({ color: accent, width: 1.2, alpha: 0.24 });
+        // Chapter-specific carved floor motifs (drawn once on loadRoom, zero per-frame cost!)
+        if (!isTown && !isEndless) {
+          if (chapterId === 'ch1_goblin_mine' && rnd > 0.86) {
+            // Sparkling gold ore glints in mine stone
+            g.poly([px + 26, py + 22, px + 34, py + 26, px + 28, py + 34, px + 22, py + 28]).fill({
+              color: 0xfbbf24,
+              alpha: 0.42,
+            });
+          } else if (chapterId === 'ch2_undead_crypt' && rnd > 0.8) {
+            // Deep crypt flagstone fractures
+            g.moveTo(px + 12, py + 14)
+              .lineTo(px + 30, py + 32)
+              .lineTo(px + 48, py + 24)
+              .stroke({ color: 0x090d1a, width: 1.8, alpha: 0.78 });
+          } else if (chapterId === 'ch3_thunder_volcano' && rnd > 0.84) {
+            // Glowing magma fissures splitting dark volcanic basalt!
+            g.moveTo(px + 10, py + 18)
+              .lineTo(px + 28, py + 30)
+              .lineTo(px + 50, py + 22)
+              .stroke({ color: 0xff5a1f, width: 2.8, alpha: 0.56 });
+            g.moveTo(px + 14, py + 20)
+              .lineTo(px + 28, py + 30)
+              .lineTo(px + 46, py + 24)
+              .stroke({ color: 0xfde047, width: 1.1, alpha: 0.72 });
+          } else if (chapterId === 'ch4_astral_ruins' && (rnd < 0.16 || (tx + ty) % 5 === 0)) {
+            // Luminous cyan & magenta sci-fi circuit pathways inlaid into ancient stone!
+            const circuitCol = (tx + ty) % 2 === 0 ? 0x00f5ff : 0xc026d3;
+            g.moveTo(px + 8, py + 32)
+              .lineTo(px + 26, py + 32)
+              .lineTo(px + 36, py + 20)
+              .lineTo(px + 56, py + 20)
+              .stroke({ color: circuitCol, width: 1.8, alpha: 0.44 });
+            g.circle(px + 36, py + 20, 3.2).fill({ color: circuitCol, alpha: 0.65 });
+          } else if (chapterId === 'ch5_dragon_sanctum' && (rnd < 0.12 || (tx % 4 === 0 && ty % 4 === 0))) {
+            // Gilded obsidian dragon-sanctum floor trim
+            g.roundRect(px + 12, py + 12, 38, 38, 5).stroke({ color: 0xf59e0b, width: 1.3, alpha: 0.3 });
+            g.circle(px + 31, py + 31, 4).fill({ color: 0xff4d1a, alpha: 0.35 });
+          } else if (rnd > 0.84) {
+            g.moveTo(px + 14, py + 16)
+              .lineTo(px + 28, py + 28)
+              .lineTo(px + 38, py + 24)
+              .stroke({ color: darkenHex(floorBase, 0.42), width: 1.5, alpha: 0.7 });
+          }
+        } else if (isEndless && (tx + ty) % 4 === 0) {
+          g.roundRect(px + 16, py + 16, 30, 30, 6).stroke({ color: 0x818cf8, width: 1.1, alpha: 0.22 });
         }
       }
     }
@@ -711,12 +944,83 @@ export class DungeonMapRenderer {
       .lineTo(w - WALL_SIDE_THICK, h - WALL_BOTTOM_THICK)
       .stroke({ color: wallLip, width: 1.8 });
 
-    // 5. Special Room Center Landmark (Boss Arena Rune, Treasure Dais, Elite Sigil, Start Circle)
+    // 5. Chapter Ambient Wall/Corner Motifs + Special Room Center Landmarks
     const cx = w * 0.5;
     const cy = h * 0.52;
     const d = this.roomDecorGfx;
 
-    if (room.type === 'boss') {
+    if (!isTown && !isEndless) {
+      if (chapterId === 'ch1_goblin_mine') {
+        // Warm timber mine support beams framing the corners
+        for (const bx of [WALL_SIDE_THICK + 18, w - WALL_SIDE_THICK - 34]) {
+          d.roundRect(bx, WALL_TOP_THICK - 6, 16, 42, 3).fill({ color: 0x5c3a21 }).stroke({ color: 0x92400e, width: 1.8 });
+          d.roundRect(bx, h - WALL_BOTTOM_THICK - 36, 16, 38, 3).fill({ color: 0x5c3a21 }).stroke({ color: 0x92400e, width: 1.8 });
+        }
+      } else if (chapterId === 'ch4_astral_ruins') {
+        // Glowing cyber energy conduits framing the room perimeter
+        d.roundRect(WALL_SIDE_THICK + 16, WALL_TOP_THICK + 16, w - WALL_SIDE_THICK * 2 - 32, h - WALL_TOP_THICK - WALL_BOTTOM_THICK - 32, 14)
+          .stroke({ color: 0x00f5ff, width: 2.0, alpha: 0.28 });
+        for (const [ox, oy] of [
+          [WALL_SIDE_THICK + 56, WALL_TOP_THICK + 56],
+          [w - WALL_SIDE_THICK - 56, WALL_TOP_THICK + 56],
+          [WALL_SIDE_THICK + 56, h - WALL_BOTTOM_THICK - 56],
+          [w - WALL_SIDE_THICK - 56, h - WALL_BOTTOM_THICK - 56],
+        ]) {
+          d.poly([ox, oy - 18, ox + 14, oy, ox, oy + 18, ox - 14, oy])
+            .fill({ color: 0x0f172a }).stroke({ color: 0x00f5ff, width: 2.2, alpha: 0.85 });
+          d.circle(ox, oy, 4.5).fill({ color: 0xc026d3, alpha: 0.9 });
+        }
+      } else if (chapterId === 'ch5_dragon_sanctum') {
+        // Crimson-and-gold Dragon Sanctum grand aisle mosaic
+        d.roundRect(cx - 190, cy - 125, 380, 250, 20)
+          .stroke({ color: 0xf59e0b, width: 2.2, alpha: 0.32 });
+        // Stylized crimson dragon-wing floor emblem
+        d.poly([cx, cy - 72, cx + 68, cy - 22, cx + 115, cy - 58, cx + 82, cy + 28, cx, cy + 68, cx - 82, cy + 28, cx - 115, cy - 58, cx - 68, cy - 22])
+          .fill({ color: 0x7f1d1d, alpha: 0.24 })
+          .stroke({ color: 0xff4d1a, width: 2.0, alpha: 0.36 });
+      }
+    }
+
+    if (room.type === 'endless_arena') {
+      // Dramatic Void-Indigo & Royal Gold Circular Abyssal Colosseum!
+      const arenaR = Math.min(w, h) * 0.37;
+      d.circle(cx, cy, arenaR).fill({ color: 0x1a1438, alpha: 0.65 }).stroke({ color: 0xf59e0b, width: 4, alpha: 0.65 });
+      d.circle(cx, cy, arenaR * 0.78).stroke({ color: 0xc084fc, width: 2.4, alpha: 0.55 });
+      d.circle(cx, cy, arenaR * 0.44).stroke({ color: 0xfbbf24, width: 2.2, alpha: 0.5 });
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * TWO_PI;
+        d.moveTo(cx + Math.cos(a) * arenaR * 0.44, cy + Math.sin(a) * arenaR * 0.44)
+          .lineTo(cx + Math.cos(a) * arenaR, cy + Math.sin(a) * arenaR)
+          .stroke({ color: i % 2 === 0 ? 0xf59e0b : 0xa855f7, width: 1.8, alpha: 0.35 });
+      }
+      this.arenaRuneRing.visible = true;
+      this.arenaRuneRing.position.set(cx, cy);
+      this.arenaRuneRing.tint = 0xc084fc;
+      this.arenaRuneRing.scale.set((arenaR * 2) / 108);
+
+      this.arenaRuneGlow.visible = true;
+      this.arenaRuneGlow.position.set(cx, cy);
+      this.arenaRuneGlow.tint = 0x818cf8;
+      this.arenaRuneGlow.scale.set(2.8);
+
+      const floorNum = endlessFloorNumber ?? Math.max(1, room.index + 1);
+      const isBossFloor = floorNum % 5 === 0;
+      const emblem = new Text({
+        text: isBossFloor ? `无尽深渊 · B${floorNum}F 领主层` : `无尽深渊 · B${floorNum}F`,
+        style: {
+          fontFamily: 'system-ui, "Microsoft YaHei", "PingFang SC", sans-serif',
+          fontSize: 22,
+          fontWeight: '900',
+          fill: isBossFloor ? 0xfbbf24 : 0xc4b5fd,
+          stroke: { color: 0x090b12, width: 5, join: 'round' },
+          letterSpacing: 2,
+        },
+      });
+      emblem.anchor.set(0.5);
+      emblem.position.set(cx, cy);
+      emblem.alpha = 0.52;
+      this.roomLabelLayer.addChild(emblem);
+    } else if (room.type === 'boss') {
       const runeCol = chapterId === 'ch5_dragon_sanctum' ? 0xff4d1a : accent;
       d.circle(cx, cy, 165).stroke({ color: runeCol, width: 3.5, alpha: 0.42 });
       d.circle(cx, cy, 132).stroke({ color: 0xfbbf24, width: 2.0, alpha: 0.36 });
@@ -738,16 +1042,33 @@ export class DungeonMapRenderer {
       this.arenaRuneGlow.tint = runeCol;
       this.arenaRuneGlow.scale.set(2.6);
     } else if (room.type === 'treasure') {
-      // Royal crimson-gold carpet & glittering treasure dais
-      d.roundRect(cx - 125, cy - 82, 250, 164, 14)
-        .fill({ color: 0x450a0a, alpha: 0.65 })
-        .stroke({ color: 0xfbbf24, width: 3, alpha: 0.72 });
-      d.circle(cx, cy, 62).fill({ color: 0x78350f, alpha: 0.45 }).stroke({ color: 0xfde047, width: 2.5, alpha: 0.78 });
+      // Royal crimson-gold carpet & glittering interactive Treasure Chest dais!
+      d.roundRect(cx - 135, cy - 88, 270, 176, 16)
+        .fill({ color: 0x450a0a, alpha: 0.68 })
+        .stroke({ color: 0xfbbf24, width: 3, alpha: 0.78 });
+      d.circle(cx, cy, 68).fill({ color: 0x78350f, alpha: 0.5 }).stroke({ color: 0xfde047, width: 2.6, alpha: 0.85 });
       this.treasureGlow.visible = true;
       this.treasureGlow.position.set(cx, cy);
       this.treasureGlow.tint = 0xfbbf24;
-      this.treasureGlow.scale.set(1.55);
+      this.treasureGlow.scale.set(1.75);
+      this.treasureStar.visible = !room.chestOpened;
+      this.treasureStar.position.set(cx, cy - 12);
+      this.treasureStar.scale.set(0.62);
       this.redrawTreasureChest(cx, cy, Boolean(room.chestOpened));
+
+      const chestLabel = new Text({
+        text: '✦ 远古秘宝宝箱 · 靠近开启',
+        style: {
+          fontFamily: 'system-ui, "Microsoft YaHei", "PingFang SC", sans-serif',
+          fontSize: 14,
+          fontWeight: '800',
+          fill: 0xfde047,
+          stroke: { color: 0x090b12, width: 4, join: 'round' },
+        },
+      });
+      chestLabel.anchor.set(0.5);
+      chestLabel.position.set(cx, cy - 52);
+      this.roomLabelLayer.addChild(chestLabel);
     } else if (room.type === 'elite') {
       d.circle(cx, cy, 118).stroke({ color: 0xc084fc, width: 2.5, alpha: 0.32 });
       d.circle(cx, cy, 88).stroke({ color: 0xfbbf24, width: 1.6, alpha: 0.26 });
@@ -765,7 +1086,7 @@ export class DungeonMapRenderer {
       this.arenaRuneGlow.scale.set(1.3);
     }
 
-    // 6. Wall Torches with animated flickering additive halos
+    // 6. Wall Torches / Chapter Braziers / Cyber Obelisks with animated flickering additive halos
     const torchPositions: Array<[number, number]> = [
       [w * 0.22, WALL_TOP_THICK - 10],
       [w * 0.38, WALL_TOP_THICK - 10],
@@ -778,11 +1099,17 @@ export class DungeonMapRenderer {
     ];
     const torchColor = isTown
       ? 0xffb347
-      : chapterId === 'ch2_undead_crypt'
-        ? 0x38bdf8
-        : chapterId === 'ch4_astral_ruins'
-          ? 0x00f5ff
-          : 0xff922b;
+      : isEndless
+        ? 0xc084fc
+        : chapterId === 'ch2_undead_crypt'
+          ? 0x38bdf8
+          : chapterId === 'ch3_thunder_volcano'
+            ? 0x818cf8
+            : chapterId === 'ch4_astral_ruins'
+              ? 0x00f5ff
+              : chapterId === 'ch5_dragon_sanctum'
+                ? 0xff4d1a
+                : 0xff922b;
 
     for (let i = 0; i < torchPositions.length; i++) {
       const [tx, ty] = torchPositions[i];
@@ -855,7 +1182,7 @@ export class DungeonMapRenderer {
     this.arenaRuneGlow.scale.set(1.65);
 
     const defaults: TownStationPoint[] = [
-      { id: 'portal', x: Math.round(w * 0.5), y: 142, label: '⚔️ 地下城传送门 [F]' },
+      { id: 'portal', x: Math.round(w * 0.5), y: 215, label: '⚔️ 地下城传送门 [F]' },
       { id: 'blacksmith', x: Math.round(w * 0.2), y: Math.round(h * 0.48), label: '🔨 无损强化铁匠 [F]' },
       { id: 'blindbox', x: Math.round(w * 0.8), y: Math.round(h * 0.48), label: '🎁 神秘十连盲盒 [F]' },
       { id: 'altar', x: Math.round(w * 0.24), y: Math.round(h * 0.78), label: '✦ 暗金碎片祭坛 [F]' },
@@ -954,7 +1281,7 @@ export class DungeonMapRenderer {
         spinSprite.scale.set(0.45);
       }
 
-      // Single static PixiJS Text label built once on room load (ZERO per-frame redraws!)
+      // Single static PixiJS Text label built once on room load (clamped safely below north wall/HUD!)
       const labelNode = new Text({
         text: st.label ?? st.id,
         style: {
@@ -966,7 +1293,9 @@ export class DungeonMapRenderer {
         },
       });
       labelNode.anchor.set(0.5);
-      labelNode.position.set(0, st.id === 'portal' ? -80 : -68);
+      // Place Portal label below the gate pedestal if station sits high, or cleanly above if y >= 195
+      const rawLabelY = st.id === 'portal' ? (st.y < 190 ? 48 : -76) : -68;
+      labelNode.position.set(0, rawLabelY);
 
       container.addChild(floorRing, glow, prop);
       if (spinSprite) container.addChild(spinSprite);
@@ -988,21 +1317,31 @@ export class DungeonMapRenderer {
   private redrawTreasureChest(cx: number, cy: number, opened: boolean): void {
     const g = this.treasureChestGfx;
     g.clear();
+    this.treasureStar.visible = !opened;
+    if (this.currentRoom?.type === 'treasure') {
+      this.roomLabelLayer.visible = !opened;
+    }
     if (!opened) {
-      // Closed glittering golden dragon chest
-      g.roundRect(cx - 24, cy - 16, 48, 30, 5)
+      // Closed glittering golden dragon treasure chest
+      g.roundRect(cx - 28, cy - 18, 56, 34, 6)
         .fill({ color: 0x78350f })
-        .stroke({ color: 0xfbbf24, width: 3 });
-      g.roundRect(cx - 24, cy - 4, 48, 6, 2).fill({ color: 0xfbbf24 });
-      g.circle(cx, cy - 1, 5).fill({ color: 0xf43f5e }).stroke({ color: 0xfef08a, width: 1.8 });
+        .stroke({ color: 0xfbbf24, width: 3.2 });
+      g.roundRect(cx - 28, cy - 18, 56, 13, 5)
+        .fill({ color: 0xb45309 })
+        .stroke({ color: 0xfde047, width: 1.8 });
+      g.roundRect(cx - 28, cy - 4, 56, 6, 2).fill({ color: 0xfbbf24 });
+      g.poly([cx - 24, cy - 17, cx - 34, cy - 28, cx - 18, cy - 19]).fill({ color: 0xfde047 });
+      g.poly([cx + 24, cy - 17, cx + 34, cy - 28, cx + 18, cy - 19]).fill({ color: 0xfde047 });
+      g.poly([cx, cy - 7, cx + 6, cy - 1, cx, cy + 5, cx - 6, cy - 1]).fill({ color: 0xf43f5e }).stroke({ color: 0xffffff, width: 1.5 });
     } else {
-      // Opened chest with warm glow inside
-      g.roundRect(cx - 24, cy - 12, 48, 24, 5)
+      // Popped open chest lid with golden interior treasure glow!
+      g.roundRect(cx - 28, cy - 12, 56, 26, 5)
         .fill({ color: 0x451a03 })
-        .stroke({ color: 0xfbbf24, width: 2.2 });
-      g.roundRect(cx - 22, cy - 22, 44, 11, 4)
+        .stroke({ color: 0xfbbf24, width: 2.6 });
+      g.roundRect(cx - 22, cy - 9, 44, 12, 3).fill({ color: 0xfbbf24, alpha: 0.72 });
+      g.roundRect(cx - 26, cy - 27, 52, 13, 4)
         .fill({ color: 0x78350f })
-        .stroke({ color: 0xfbbf24, width: 2 });
+        .stroke({ color: 0xfde047, width: 2.2 });
     }
   }
 
@@ -1546,7 +1885,12 @@ export class DungeonMapRenderer {
         this.lastChestOpened = opened;
         this.redrawTreasureChest(this.currentRoom.width * 0.5, this.currentRoom.height * 0.52, opened);
       }
-      this.treasureGlow.alpha = opened ? 0.16 : 0.42 + 0.16 * Math.sin(elapsedSec * 4);
+      this.treasureGlow.alpha = opened ? 0.2 : 0.48 + 0.18 * Math.sin(elapsedSec * 4.2);
+      if (this.treasureStar.visible) {
+        this.treasureStar.rotation = elapsedSec * 1.9;
+        this.treasureStar.scale.set(0.56 + 0.14 * Math.sin(elapsedSec * 5));
+        this.treasureStar.alpha = 0.72 + 0.24 * Math.sin(elapsedSec * 6);
+      }
     }
 
     // Animate Safe Town Square interactive station rings & glowing portals/forges
@@ -1590,10 +1934,21 @@ export class DungeonMapRenderer {
     return this.activeLootBeamCount;
   }
 
+  private clearTelegraphs(): void {
+    for (const [, tele] of this.telegraphsById) {
+      this.telegraphLayer.removeChild(tele.gfx);
+      this.telegraphLayer.removeChild(tele.ring);
+      tele.gfx.destroy();
+      tele.ring.destroy();
+    }
+    this.telegraphsById.clear();
+  }
+
   private clearTorchesAndDoors(): void {
     this.torchLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
     this.doorLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
     this.townStationLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
+    this.roomLabelLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
     this.torches.length = 0;
     this.doors.length = 0;
     this.townStations.length = 0;
@@ -1601,8 +1956,8 @@ export class DungeonMapRenderer {
 
   destroy(): void {
     this.clearTorchesAndDoors();
+    this.clearTelegraphs();
     this.enemiesById.clear();
-    this.telegraphsById.clear();
     this.lootById.clear();
     this.floorLayer.destroy({ children: true });
     this.entityLayer.destroy({ children: true });

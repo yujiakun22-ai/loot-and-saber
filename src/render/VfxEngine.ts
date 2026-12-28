@@ -1601,6 +1601,65 @@ export class VfxEngine {
     }
   }
 
+  /** Celebratory golden treasure chest opening sparkle burst */
+  spawnChestOpenBurst(x: number, y: number): void {
+    this.spawnEpicDropFlash(0xfbbf24);
+
+    this.emitParticle({
+      texture: this.atlas.ringGlow,
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      color: 0xfbbf24,
+      lifetime: 0.48,
+      startScaleX: 0.2,
+      endScaleX: 2.4,
+      startAlpha: 0.95,
+      onGround: true,
+      priority: 'epic',
+    });
+
+    this.emitParticle({
+      texture: this.atlas.softGlow,
+      x,
+      y: y - 10,
+      vx: 0,
+      vy: 0,
+      color: 0xfde047,
+      lifetime: 0.42,
+      startScaleX: 0.5,
+      endScaleX: 1.9,
+      startAlpha: 0.85,
+      priority: 'epic',
+    });
+
+    const count = Math.max(10, Math.round(20 * Math.max(0.65, this.budget.particleSpawnScale)));
+    for (let i = 0; i < count; i++) {
+      const a = randRange(-Math.PI * 0.9, -Math.PI * 0.1);
+      const spd = randRange(130, 320);
+      this.emitParticle({
+        texture: i % 2 === 0 ? this.atlas.star : this.atlas.spark,
+        x: x + randRange(-14, 14),
+        y: y - 10,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 40,
+        color: i % 3 === 0 ? 0xffffff : 0xfde047,
+        lifetime: randRange(0.4, 0.72),
+        startScaleX: i % 2 === 0 ? 0.48 : 0.54,
+        startScaleY: i % 2 === 0 ? 0.48 : 0.24,
+        endScaleX: 0.05,
+        endScaleY: 0.05,
+        startAlpha: 1,
+        drag: 2.2,
+        gravity: 220,
+        rotationSpeed: i % 2 === 0 ? 5 : 0,
+        orientToVelocity: i % 2 !== 0,
+        priority: 'epic',
+      });
+    }
+  }
+
   /** Celebratory golden-prism evolution burst when Dragon Companion advances a stage */
   spawnEvolutionBurst(x: number, y: number): void {
     this.spawnEpicDropFlash(0xfbbf24);
@@ -2337,7 +2396,9 @@ export class VfxEngine {
     this.projectilePool.releaseAll();
     this.activeProjectilesById.clear();
     this.activeUltimate = null;
+    this.ultimateFloorGfx.clear();
     this.ultimateFloorGfx.visible = false;
+    this.dragonBreathGfx.clear();
     this.dragonBreathGfx.visible = false;
     this.dragonBreathGlow.visible = false;
     for (let i = 0; i < this.orbitSwordNodes.length; i++) {

@@ -7,10 +7,11 @@ import {
   type EnhanceSlotResult,
   type FeedDragonResult,
   type Phase2DemoKitOptions,
+  type Phase3DebugStateOptions,
   type PlayerRuntimeState,
   type TownStationId,
 } from '../combat';
-import { PERF_BUDGETS } from '../config/constants';
+import { PERF_BUDGETS, RARITY_RANK } from '../config/constants';
 import type { BlindBoxRollResult } from '../loot';
 import {
   DragonPetRenderer,
@@ -30,29 +31,42 @@ import type {
   RarityTier,
   UiSnapshot,
   Vec2,
+  VfxQualityLevel,
 } from '../types';
 import { clamp, damp, randRange } from '../utils/math';
 import { PerfMonitor } from '../utils/perf';
+import { AudioSynth, type AudioState } from './AudioSynth';
 import { InputManager } from './InputManager';
+import {
+  clearSavedGame,
+  exportSaveCode as encodeSaveCode,
+  importSaveCode as decodeSaveCode,
+  loadFromStorage,
+  saveToStorage,
+} from './SaveManager';
+
+export type TownModalKind = TownStationId | 'dragon';
+export type VfxQualityOverride = VfxQualityLevel | 'auto';
 
 export interface NearbyStationInfo {
   id: TownStationId;
   label: string;
 }
 
-export type TownModalKind = TownStationId | 'dragon';
-
 export interface GameEngineCallbacks {
   onSnapshot: (snapshot: UiSnapshot) => void;
   onToggleEquipment?: () => void;
   onSetEquipmentOpen?: (open: boolean) => void;
   onOpenTownTab?: (tab: TownModalKind) => void;
+  onSetSettingsOpen?: (open: boolean) => void;
   onNearbyStationChange?: (station: NearbyStationInfo | null) => void;
   onBlindBoxOpened?: (payload: {
     items: ItemInstance[];
     triggeredPity: boolean;
     count: 1 | 10;
   }) => void;
+  onAudioStateChange?: (state: AudioState) => void;
+  onSavedAtChange?: (timestamp: number | null) => void;
   onEscape?: () => void;
 }
 
@@ -60,8 +74,11 @@ export interface DragonVaultQaBridge {
   getSnapshot: () => UiSnapshot;
   getPlayerState: () => PlayerRuntimeState;
   grantDemoKit: (opts?: Phase2DemoKitOptions) => UiSnapshot;
+  setPhase3State: (opts: Phase3DebugStateOptions) => UiSnapshot;
   enterTown: () => void;
   enterDungeon: (chapterId?: DungeonChapterId, difficulty?: DifficultyId) => void;
+  enterEndless: (floor?: number) => void;
+  advanceEndlessFloor: () => void;
   enhanceSlot: (slot: EquipSlot, times?: 1 | 5) => EnhanceSlotResult;
   openBlindBox: (count: 1 | 10, targetSlot?: EquipSlot | null) => BlindBoxRollResult | null;
   craftDarkGoldPiece: (setId: DarkGoldSetId, slot: EquipSlot) => ItemInstance | null;
@@ -73,6 +90,13 @@ export interface DragonVaultQaBridge {
   spawnTestLootBurst: () => void;
   openTownModal: (tab: TownModalKind | null) => void;
   setEquipmentModal: (open: boolean) => void;
+  openSettingsModal: (open: boolean) => void;
+  saveNow: () => boolean;
+  exportSaveCode: () => string;
+  importSaveCode: (code: string) => { ok: boolean; error?: string };
+  resetSave: () => void;
+  getAudioState: () => AudioState;
+  setVfxQualityMode: (mode: VfxQualityOverride) => void;
 }
 
 declare global {
@@ -81,15 +105,10 @@ declare global {
   }
 }
 
+const AUTO_SAVE_INTERVAL_SEC = 15;
+
 /**
- * Main PixiJS v8 + CombatSimulation + PaperDoll + DragonPetRenderer + VfxEngine controller.
- *
- * Responsibilities:
- * - React StrictMode-safe async PixiJS WebGL initialization and teardown.
- * - Smooth damped camera follow with room bounds, damped screen shake, and hitstop frames.
- * - Dispatches every Phase 1 & Phase 2 CombatEvent to VfxEngine, PaperDoll, and DragonPetRenderer.
- * - Pushes throttled ~10Hz UiSnapshot updates (+ immediate push on discrete UI actions)
- *   so React NEVER re-renders at 60FPS.
+ * Main PixiJS v8 + CombatSimulation + PaperDoll + DragonPetRenderer + VfxEngine + AudioSynth + SaveManager controller.
  */
 export class GameEngine {
   private readonly host: HTMLElement;
@@ -97,6 +116,7 @@ export class GameEngine {
 
   private readonly sim: CombatSimulation;
   private readonly perfMonitor: PerfMonitor;
+  private readonly audio: AudioSynth;
 
   private app: Application | null = null;
   private atlas: GlowTextureAtlas | null = null;
@@ -112,6 +132,10 @@ export class GameEngine {
   private modalOpen = false;
   private lastNearbyStation: TownStationId | null = null;
   private qaBridgeRef: DragonVaultQaBridge | null = null;
+
+  private vfxQualityMode: VfxQualityOverride = 'auto';
+  private lastSavedAt: number | null = null;
+  private autoSaveAccumSec = 0;
 
   // Timing, camera, shake & hitstop
   private elapsedSec = 0;
@@ -146,6 +170,14 @@ export class GameEngine {
     this.callbacks = callbacks;
     this.sim = new CombatSimulation('ch1_goblin_mine', 'normal', 'town');
     this.perfMonitor = new PerfMonitor(60);
+    this.audio = new AudioSynth();
+
+    // Auto-hydrate persisted LocalStorage save if present
+    const saved = loadFromStorage();
+    if (saved) {
+      this.sim.loadSaveData(saved);
+      this.lastSavedAt = saved.savedAt;
+    }
   }
 
   /** Async PixiJS v8 boot with React StrictMode double-mount safety */
@@ -216,6 +248,12 @@ export class GameEngine {
     this.dragonPetRenderer = dragonPetRenderer;
     this.vfx = vfx;
 
+    // Lazy-unlock Web Audio strictly on first real user gesture (zero autoplay warnings!)
+    window.addEventListener('pointerdown', this.handleAudioGesture, { passive: true });
+    window.addEventListener('keydown', this.handleAudioGesture, { passive: true });
+    window.addEventListener('beforeunload', this.handleBeforeUnload);
+    document.addEventListener('visibilitychange', this.handleVisibilitySave);
+
     // Attach unified InputManager
     this.inputManager = new InputManager(
       this.host,
@@ -256,8 +294,8 @@ export class GameEngine {
     this.inputManager.setUiBlocked(this.modalOpen);
     this.sim.setPaused(this.modalOpen);
 
-    // Drain constructor bootstrap events (initial room_changed & loadout_changed)
-    this.consumeCombatEvents();
+    // Drain bootstrap events (room_changed & loadout_changed) silently so boot plays zero stray audio
+    this.consumeCombatEvents(true);
 
     // Sync initial hero, dragon pet & camera immediately
     const room = this.sim.getCurrentRoom();
@@ -275,15 +313,22 @@ export class GameEngine {
 
     this.initialized = true;
     this.installQaBridge();
+    this.callbacks.onAudioStateChange?.(this.audio.getState());
+    this.callbacks.onSavedAtChange?.(this.lastSavedAt);
     this.pushUiSnapshot();
 
     app.ticker.add(this.handleTick);
   }
 
-  /** Cleanly stops ticker, detaches listeners, and releases all PixiJS GPU resources */
+  /** Cleanly stops ticker, detaches listeners, and releases all PixiJS GPU & audio resources */
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+
+    window.removeEventListener('pointerdown', this.handleAudioGesture);
+    window.removeEventListener('keydown', this.handleAudioGesture);
+    window.removeEventListener('beforeunload', this.handleBeforeUnload);
+    document.removeEventListener('visibilitychange', this.handleVisibilitySave);
 
     if (typeof window !== 'undefined' && window.__DRAGON_VAULT_QA__ === this.qaBridgeRef) {
       delete window.__DRAGON_VAULT_QA__;
@@ -326,6 +371,8 @@ export class GameEngine {
       this.atlas = null;
     }
 
+    this.audio.destroy();
+
     if (this.app) {
       const canvas = this.app.canvas;
       try {
@@ -344,7 +391,93 @@ export class GameEngine {
   }
 
   /* ==========================================================================
-   * PUBLIC UI, TOWN HUB & GAMEPLAY ACTION API
+   * AUDIO, VFX QUALITY & SAVE MANAGEMENT API
+   * ========================================================================== */
+
+  getAudioState(): AudioState {
+    return this.audio.getState();
+  }
+
+  setAudioMuted(muted: boolean): void {
+    this.audio.unlock();
+    this.audio.setMuted(muted);
+    this.callbacks.onAudioStateChange?.(this.audio.getState());
+  }
+
+  toggleAudioMute(): void {
+    this.setAudioMuted(!this.audio.getState().muted);
+  }
+
+  setAudioVolume(volume: number): void {
+    this.audio.unlock();
+    this.audio.setVolume(volume);
+    this.callbacks.onAudioStateChange?.(this.audio.getState());
+  }
+
+  testAudio(): void {
+    this.audio.playTestChime();
+    this.callbacks.onAudioStateChange?.(this.audio.getState());
+  }
+
+  setVfxQualityMode(mode: VfxQualityOverride): void {
+    this.vfxQualityMode = mode;
+    this.perfMonitor.setQualityMode(mode);
+    this.pushUiSnapshot();
+  }
+
+  getVfxQualityMode(): VfxQualityOverride {
+    return this.vfxQualityMode;
+  }
+
+  saveNow(): boolean {
+    const ok = saveToStorage(this.sim.exportSaveData());
+    if (ok) {
+      this.lastSavedAt = Date.now();
+      this.autoSaveAccumSec = 0;
+      this.callbacks.onSavedAtChange?.(this.lastSavedAt);
+    }
+    return ok;
+  }
+
+  exportSaveCode(): string {
+    return encodeSaveCode(this.sim.exportSaveData());
+  }
+
+  importSaveCode(code: string): { ok: boolean; error?: string } {
+    const decoded = decodeSaveCode(code);
+    if (!decoded.ok) {
+      return { ok: false, error: decoded.error };
+    }
+    this.hitstopTimer = 0;
+    this.shakeIntensity = 0;
+    this.shakeTimer = 0;
+    this.vfx?.clear();
+    this.sim.loadSaveData(decoded.data);
+    this.consumeCombatEvents(true);
+    this.dragonPetRenderer?.sync(this.sim.getDragonPet(), 0, this.elapsedSec);
+    this.snapCameraToPlayer();
+    this.saveNow();
+    this.pushUiSnapshot();
+    return { ok: true };
+  }
+
+  resetSaveData(): void {
+    this.hitstopTimer = 0;
+    this.shakeIntensity = 0;
+    this.shakeTimer = 0;
+    this.vfx?.clear();
+    clearSavedGame();
+    this.sim.resetSaveData();
+    this.consumeCombatEvents(true);
+    this.dragonPetRenderer?.sync(this.sim.getDragonPet(), 0, this.elapsedSec);
+    this.snapCameraToPlayer();
+    this.lastSavedAt = null;
+    this.callbacks.onSavedAtChange?.(null);
+    this.pushUiSnapshot();
+  }
+
+  /* ==========================================================================
+   * PUBLIC UI, TOWN HUB, ENDLESS ABYSS & GAMEPLAY ACTION API
    * ========================================================================== */
 
   setModalOpen(open: boolean): void {
@@ -362,6 +495,7 @@ export class GameEngine {
     this.sim.enterTown();
     this.consumeCombatEvents();
     this.snapCameraToPlayer();
+    this.saveNow();
     this.pushUiSnapshot();
   }
 
@@ -376,6 +510,29 @@ export class GameEngine {
     this.pushUiSnapshot();
   }
 
+  enterEndless(startFloor = 1): void {
+    this.hitstopTimer = 0;
+    this.shakeIntensity = 0;
+    this.shakeTimer = 0;
+    this.vfx?.clear();
+    this.sim.enterEndless(startFloor);
+    this.consumeCombatEvents();
+    this.snapCameraToPlayer();
+    this.pushUiSnapshot();
+  }
+
+  advanceEndlessFloor(): void {
+    this.hitstopTimer = 0;
+    this.shakeIntensity = 0;
+    this.shakeTimer = 0;
+    this.vfx?.clear();
+    this.sim.advanceEndlessFloor();
+    this.consumeCombatEvents();
+    this.snapCameraToPlayer();
+    this.saveNow();
+    this.pushUiSnapshot();
+  }
+
   restartDungeon(chapterId?: DungeonChapterId, difficulty?: DifficultyId): void {
     this.enterDungeon(chapterId, difficulty);
   }
@@ -384,6 +541,7 @@ export class GameEngine {
     const result = this.sim.enhanceSlot(slot, times);
     if (result.upgraded > 0) {
       this.consumeCombatEvents();
+      this.saveNow();
       this.pushUiSnapshot();
     }
     return result;
@@ -396,6 +554,7 @@ export class GameEngine {
     const result = this.sim.openBlindBox(count, targetSlot ?? null);
     if (result) {
       this.consumeCombatEvents();
+      this.saveNow();
       this.pushUiSnapshot();
     }
     return result;
@@ -405,6 +564,7 @@ export class GameEngine {
     const item = this.sim.craftDarkGoldPiece(setId, slot);
     if (item) {
       this.consumeCombatEvents();
+      this.saveNow();
       this.pushUiSnapshot();
     }
     return item;
@@ -414,6 +574,7 @@ export class GameEngine {
     const res = this.sim.feedItemToDragon(uid);
     if (res.count > 0) {
       this.consumeCombatEvents();
+      this.saveNow();
       this.pushUiSnapshot();
     }
     return res;
@@ -423,6 +584,7 @@ export class GameEngine {
     const res = this.sim.feedDragonJunk(maxRarity);
     if (res.count > 0) {
       this.consumeCombatEvents();
+      this.saveNow();
       this.pushUiSnapshot();
     }
     return res;
@@ -432,6 +594,7 @@ export class GameEngine {
     const changed = this.sim.equipItem(uid);
     if (changed) {
       this.consumeCombatEvents();
+      this.saveNow();
       this.pushUiSnapshot();
     }
     return changed;
@@ -441,6 +604,7 @@ export class GameEngine {
     const changed = this.sim.unequipSlot(slot);
     if (changed) {
       this.consumeCombatEvents();
+      this.saveNow();
       this.pushUiSnapshot();
     }
     return changed;
@@ -450,6 +614,7 @@ export class GameEngine {
     const count = this.sim.equipBestAll();
     if (count > 0) {
       this.consumeCombatEvents();
+      this.saveNow();
       this.pushUiSnapshot();
     }
     return count;
@@ -459,6 +624,7 @@ export class GameEngine {
     const changed = this.sim.quickEquipBestUpgrade();
     if (changed) {
       this.consumeCombatEvents();
+      this.saveNow();
       this.pushUiSnapshot();
     }
     return changed;
@@ -468,6 +634,7 @@ export class GameEngine {
     const changed = this.sim.salvageItem(uid);
     if (changed) {
       this.consumeCombatEvents();
+      this.saveNow();
       this.pushUiSnapshot();
     }
     return changed;
@@ -477,6 +644,7 @@ export class GameEngine {
     const count = this.sim.salvageBelowRarity(maxRarity);
     if (count > 0) {
       this.consumeCombatEvents();
+      this.saveNow();
       this.pushUiSnapshot();
     }
     return count;
@@ -484,28 +652,29 @@ export class GameEngine {
 
   setAutoAttack(enabled: boolean): void {
     this.sim.setAutoAttack(enabled);
+    this.saveNow();
     this.pushUiSnapshot();
   }
 
   toggleAutoAttack(): void {
     const current = this.sim.buildUiSnapshot(this.perfMonitor.getMetrics()).autoAttackEnabled;
-    this.sim.setAutoAttack(!current);
-    this.pushUiSnapshot();
+    this.setAutoAttack(!current);
   }
 
   setAutoSkillQ(enabled: boolean): void {
     this.sim.setAutoSkillQ(enabled);
+    this.saveNow();
     this.pushUiSnapshot();
   }
 
   toggleAutoSkillQ(): void {
     const current = this.sim.buildUiSnapshot(this.perfMonitor.getMetrics()).autoSkillQEnabled;
-    this.sim.setAutoSkillQ(!current);
-    this.pushUiSnapshot();
+    this.setAutoSkillQ(!current);
   }
 
   setAutoFilterRarity(rarity: RarityTier | null): void {
     this.sim.setAutoFilterRarity(rarity);
+    this.saveNow();
     this.pushUiSnapshot();
   }
 
@@ -513,6 +682,7 @@ export class GameEngine {
     const input = this.inputManager?.getState();
     const ok = this.sim.triggerDodge(input?.moveDir);
     if (ok) {
+      this.audio.playDodge();
       this.consumeCombatEvents();
       this.pushUiSnapshot();
     }
@@ -588,7 +758,7 @@ export class GameEngine {
       this.sim.update(dt, this.combatInputScratch);
     }
 
-    // 3. Consume & dispatch all structured CombatEvents to VfxEngine, PaperDoll & DragonPet
+    // 3. Consume & dispatch all structured CombatEvents to VfxEngine, PaperDoll, DragonPet & AudioSynth
     this.consumeCombatEvents();
 
     // 4. Sync PaperDoll, DragonPet, DungeonMap, Projectiles, OrbitSwords & VFX
@@ -612,7 +782,6 @@ export class GameEngine {
     const visualDt = this.modalOpen ? 0 : dt;
     this.dragonPetRenderer.sync(this.sim.getDragonPet(), visualDt, this.elapsedSec);
 
-    // Sync active Awakening Ultimate anchor (e.g. Dragon Sovereign sweeping breath cone)
     if (player.awakeningActive) {
       this.vfx.updateAwakeningAnchor(player.x, player.y, player.aimAngle);
     }
@@ -657,7 +826,13 @@ export class GameEngine {
     this.perfCountsScratch.activeDamageNumbers = vfxMetrics.activeDamageNumbers;
     this.perfMonitor.recordFrame(rawDeltaMs, this.perfCountsScratch);
 
-    // 7. Throttled ~10Hz HUD snapshot push (+ immediate flush on discrete events)
+    // 7. Periodic 15s auto-save guard
+    this.autoSaveAccumSec += dt;
+    if (this.autoSaveAccumSec >= AUTO_SAVE_INTERVAL_SEC) {
+      this.saveNow();
+    }
+
+    // 8. Throttled ~10Hz HUD snapshot push (+ immediate flush on discrete events)
     this.snapshotAccumMs += rawDeltaMs;
     if (this.snapshotDirty || this.snapshotAccumMs >= PERF_BUDGETS.UI_SNAPSHOT_INTERVAL_MS) {
       this.snapshotAccumMs = 0;
@@ -667,10 +842,10 @@ export class GameEngine {
   };
 
   /* ==========================================================================
-   * COMBAT EVENT DISPATCH
+   * COMBAT EVENT DISPATCH (VFX + PAPER DOLL + AUDIO + AUTO-SAVE)
    * ========================================================================== */
 
-  private consumeCombatEvents(): void {
+  private consumeCombatEvents(silent = false): void {
     const events: CombatEvent[] = this.sim.drainEvents();
     if (events.length === 0) return;
 
@@ -679,6 +854,7 @@ export class GameEngine {
     const dragon = this.dragonPetRenderer;
     const map = this.mapRenderer;
     const budget = this.perfMonitor.getBudget();
+    let shouldSave = false;
 
     for (let i = 0; i < events.length; i++) {
       const ev = events[i];
@@ -700,6 +876,9 @@ export class GameEngine {
             ev.width,
             ev.isDouble,
           );
+          if (!silent) {
+            this.audio.playWeaponSwing(ev.archetype);
+          }
           break;
         }
         case 'hit_sparks': {
@@ -709,10 +888,16 @@ export class GameEngine {
         }
         case 'chain_lightning': {
           vfx?.spawnChainLightning(ev.points, ev.color);
+          if (!silent) {
+            this.audio.playLightning();
+          }
           break;
         }
         case 'meteor': {
           vfx?.spawnMeteor(ev.x, ev.y, ev.radius, ev.color);
+          if (!silent) {
+            this.audio.playExplosion();
+          }
           break;
         }
         case 'frost_nova': {
@@ -721,10 +906,20 @@ export class GameEngine {
         }
         case 'explosion': {
           vfx?.spawnExplosion(ev.x, ev.y, ev.radius, ev.color);
+          if (!silent) {
+            this.audio.playExplosion();
+          }
           break;
         }
         case 'damage_number': {
           vfx?.spawnDamageNumber(ev.x, ev.y, ev.text, ev.kind, ev.color, ev.scale);
+          if (!silent) {
+            if (ev.kind === 'crit' || ev.kind === 'mega_crit') {
+              this.audio.playHit(true);
+            } else if (ev.kind === 'normal') {
+              this.audio.playHit(false);
+            }
+          }
           break;
         }
         case 'footprint': {
@@ -733,15 +928,27 @@ export class GameEngine {
           }
           break;
         }
+        case 'loot_dropped': {
+          if (!silent) {
+            this.audio.playLootDrop(ev.rarity);
+          }
+          break;
+        }
         case 'epic_drop_flash': {
           if (budget.enableScreenFlash) {
             vfx?.spawnEpicDropFlash(ev.color);
+          }
+          if (!silent) {
+            this.audio.playLootDrop(ev.rarity);
           }
           this.snapshotDirty = true;
           break;
         }
         case 'awakening_burst': {
           vfx?.spawnAwakeningBurst(ev.x, ev.y, ev.color);
+          if (!silent) {
+            this.audio.playAwakening();
+          }
           this.snapshotDirty = true;
           break;
         }
@@ -754,11 +961,18 @@ export class GameEngine {
         }
         case 'dragon_breath': {
           vfx?.spawnDragonBreath(ev.x, ev.y, ev.angle, ev.stage);
+          if (!silent) {
+            this.audio.playDragonBreath(ev.stage);
+          }
           break;
         }
         case 'dragon_evolved': {
           vfx?.spawnEvolutionBurst(ev.x, ev.y);
           dragon?.triggerEvolutionFlash();
+          if (!silent) {
+            this.audio.playDragonEvolved();
+          }
+          shouldSave = true;
           this.snapshotDirty = true;
           break;
         }
@@ -768,10 +982,48 @@ export class GameEngine {
             triggeredPity: ev.triggeredPity,
             count: ev.count,
           });
+          if (!silent) {
+            let bestRarity: RarityTier = 'blue';
+            for (let j = 0; j < ev.items.length; j++) {
+              if (RARITY_RANK[ev.items[j].rarity] > RARITY_RANK[bestRarity]) {
+                bestRarity = ev.items[j].rarity;
+              }
+            }
+            this.audio.playBlindBoxReveal(bestRarity);
+          }
           this.snapshotDirty = true;
           break;
         }
         case 'slot_enhanced': {
+          if (!silent) {
+            this.audio.playEnhanceClang();
+          }
+          this.snapshotDirty = true;
+          break;
+        }
+        case 'chest_opened': {
+          map?.setTreasureChestOpened(true);
+          vfx?.spawnChestOpenBurst(ev.x, ev.y);
+          if (!silent) {
+            this.audio.playChestOpened();
+          }
+          shouldSave = true;
+          this.snapshotDirty = true;
+          break;
+        }
+        case 'boss_spawned': {
+          if (!silent) {
+            this.audio.playBossSpawn();
+          }
+          this.snapshotDirty = true;
+          break;
+        }
+        case 'chapter_unlocked':
+        case 'endless_floor_cleared': {
+          if (!silent) {
+            this.audio.playDragonEvolved();
+          }
+          shouldSave = true;
           this.snapshotDirty = true;
           break;
         }
@@ -789,10 +1041,15 @@ export class GameEngine {
         }
         case 'room_changed': {
           const room = this.sim.getCurrentRoom();
+          const endlessFloorNum =
+            room.type === 'endless_arena'
+              ? this.sim.buildUiSnapshot(this.perfMonitor.getMetrics()).endlessFloor
+              : undefined;
           map?.loadRoom(
             room,
             ev.chapterId,
             room.type === 'town' ? TOWN_STATIONS : undefined,
+            endlessFloorNum,
           );
           vfx?.clear();
           this.snapCameraToPlayer();
@@ -811,11 +1068,35 @@ export class GameEngine {
         }
       }
     }
+
+    if (shouldSave && !silent) {
+      this.saveNow();
+    }
   }
 
   /* ==========================================================================
-   * CAMERA, QA BRIDGE & UI SNAPSHOT
+   * LIFECYCLE HANDLERS, CAMERA, QA BRIDGE & UI SNAPSHOT
    * ========================================================================== */
+
+  private readonly handleAudioGesture = (): void => {
+    const wasUnlocked = this.audio.getState().unlocked;
+    this.audio.unlock();
+    if (!wasUnlocked) {
+      this.callbacks.onAudioStateChange?.(this.audio.getState());
+    }
+  };
+
+  private readonly handleBeforeUnload = (): void => {
+    if (!this.destroyed) {
+      saveToStorage(this.sim.exportSaveData());
+    }
+  };
+
+  private readonly handleVisibilitySave = (): void => {
+    if (document.hidden && !this.destroyed) {
+      this.saveNow();
+    }
+  };
 
   private installQaBridge(): void {
     if (typeof window === 'undefined') return;
@@ -829,8 +1110,18 @@ export class GameEngine {
         this.pushUiSnapshot();
         return this.sim.buildUiSnapshot(this.perfMonitor.getMetrics());
       },
+      setPhase3State: (opts) => {
+        this.sim.debugSetPhase3State(opts);
+        this.consumeCombatEvents();
+        this.dragonPetRenderer?.sync(this.sim.getDragonPet(), 0, this.elapsedSec);
+        this.snapCameraToPlayer();
+        this.pushUiSnapshot();
+        return this.sim.buildUiSnapshot(this.perfMonitor.getMetrics());
+      },
       enterTown: () => this.enterTown(),
       enterDungeon: (ch, diff) => this.enterDungeon(ch, diff),
+      enterEndless: (floor) => this.enterEndless(floor),
+      advanceEndlessFloor: () => this.advanceEndlessFloor(),
       enhanceSlot: (slot, times = 1) => this.enhanceSlot(slot, times),
       openBlindBox: (count, targetSlot) => this.openBlindBox(count, targetSlot),
       craftDarkGoldPiece: (setId, slot) => this.craftDarkGoldPiece(setId, slot),
@@ -856,6 +1147,15 @@ export class GameEngine {
           this.callbacks.onEscape?.();
         }
       },
+      openSettingsModal: (open) => {
+        this.callbacks.onSetSettingsOpen?.(open);
+      },
+      saveNow: () => this.saveNow(),
+      exportSaveCode: () => this.exportSaveCode(),
+      importSaveCode: (code) => this.importSaveCode(code),
+      resetSave: () => this.resetSaveData(),
+      getAudioState: () => this.getAudioState(),
+      setVfxQualityMode: (mode) => this.setVfxQualityMode(mode),
     };
     this.qaBridgeRef = bridge;
     window.__DRAGON_VAULT_QA__ = bridge;

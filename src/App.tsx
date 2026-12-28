@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { GameEngine } from './core';
+import { GameEngine, type VfxQualityOverride } from './core';
 import {
   getBlindBoxCost,
   getDarkGoldCraftCost,
@@ -18,6 +18,7 @@ import type {
 import {
   EquipmentModal,
   HudOverlay,
+  SettingsSaveModal,
   TownModals,
   type BlindBoxRevealResult,
   type NearbyTownStation,
@@ -45,7 +46,7 @@ const TOWN_ECONOMY_HELPERS: TownEconomyHelpers = {
 /**
  * Root shell for 《龙窟光刃：跨界打宝录》.
  * Mounts the 60FPS PixiJS v8 GameEngine beneath a throttled 10Hz React HUD,
- * Equipment Paper Doll Modal, and Safe Town Hub Modals.
+ * Equipment Paper Doll Modal, Safe Town Hub Modals, and Settings/Save Modal.
  */
 export function App() {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -54,8 +55,14 @@ export function App() {
   const [snapshot, setSnapshot] = useState<UiSnapshot | null>(null);
   const [isEquipmentOpen, setIsEquipmentOpen] = useState(false);
   const [activeTownTab, setActiveTownTab] = useState<TownModalTab | null>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [blindBoxReveal, setBlindBoxReveal] = useState<BlindBoxRevealResult | null>(null);
   const [nearbyTownStation, setNearbyTownStation] = useState<NearbyTownStation | null>(null);
+
+  const [audioMuted, setAudioMuted] = useState(false);
+  const [audioVolume, setAudioVolume] = useState(0.55);
+  const [vfxQualityMode, setVfxQualityMode] = useState<VfxQualityOverride>('auto');
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
 
   // Mount & cleanly teardown PixiJS v8 GameEngine (React StrictMode safe)
   useEffect(() => {
@@ -68,15 +75,27 @@ export function App() {
       },
       onToggleEquipment: () => {
         setActiveTownTab(null);
+        setIsSettingsOpen(false);
         setIsEquipmentOpen((prev) => !prev);
       },
       onSetEquipmentOpen: (open) => {
-        if (open) setActiveTownTab(null);
+        if (open) {
+          setActiveTownTab(null);
+          setIsSettingsOpen(false);
+        }
         setIsEquipmentOpen(open);
       },
       onOpenTownTab: (tab) => {
         setIsEquipmentOpen(false);
+        setIsSettingsOpen(false);
         setActiveTownTab(tab);
+      },
+      onSetSettingsOpen: (open) => {
+        if (open) {
+          setIsEquipmentOpen(false);
+          setActiveTownTab(null);
+        }
+        setIsSettingsOpen(open);
       },
       onNearbyStationChange: (station) => {
         setNearbyTownStation(
@@ -91,9 +110,17 @@ export function App() {
           timestamp: Date.now(),
         });
       },
+      onAudioStateChange: (state) => {
+        setAudioMuted(state.muted);
+        setAudioVolume(state.volume);
+      },
+      onSavedAtChange: (ts) => {
+        setLastSavedAt(ts);
+      },
       onEscape: () => {
         setIsEquipmentOpen(false);
         setActiveTownTab(null);
+        setIsSettingsOpen(false);
       },
     });
 
@@ -109,7 +136,7 @@ export function App() {
   }, []);
 
   // Pause & block combat hotkeys cleanly whenever any modal is open
-  const anyModalOpen = isEquipmentOpen || activeTownTab !== null;
+  const anyModalOpen = isEquipmentOpen || activeTownTab !== null || isSettingsOpen;
   useEffect(() => {
     engineRef.current?.setModalOpen(anyModalOpen);
   }, [anyModalOpen]);
@@ -117,6 +144,7 @@ export function App() {
   // Stable action callbacks (prevents unnecessary React.memo re-renders)
   const handleToggleEquipment = useCallback(() => {
     setActiveTownTab(null);
+    setIsSettingsOpen(false);
     setIsEquipmentOpen((prev) => !prev);
   }, []);
 
@@ -126,6 +154,7 @@ export function App() {
 
   const handleOpenTownTab = useCallback((tab: TownModalTab) => {
     setIsEquipmentOpen(false);
+    setIsSettingsOpen(false);
     setActiveTownTab(tab);
   }, []);
 
@@ -133,9 +162,20 @@ export function App() {
     setActiveTownTab(null);
   }, []);
 
+  const handleOpenSettings = useCallback(() => {
+    setIsEquipmentOpen(false);
+    setActiveTownTab(null);
+    setIsSettingsOpen(true);
+  }, []);
+
+  const handleCloseSettings = useCallback(() => {
+    setIsSettingsOpen(false);
+  }, []);
+
   const handleEnterTown = useCallback(() => {
     setIsEquipmentOpen(false);
     setActiveTownTab(null);
+    setIsSettingsOpen(false);
     engineRef.current?.enterTown();
   }, []);
 
@@ -143,11 +183,24 @@ export function App() {
     (chapterId: DungeonChapterId, difficulty: DifficultyId) => {
       setIsEquipmentOpen(false);
       setActiveTownTab(null);
+      setIsSettingsOpen(false);
       setBlindBoxReveal(null);
       engineRef.current?.enterDungeon(chapterId, difficulty);
     },
     [],
   );
+
+  const handleEnterEndless = useCallback((startFloor = 1) => {
+    setIsEquipmentOpen(false);
+    setActiveTownTab(null);
+    setIsSettingsOpen(false);
+    setBlindBoxReveal(null);
+    engineRef.current?.enterEndless(startFloor);
+  }, []);
+
+  const handleAdvanceEndlessFloor = useCallback(() => {
+    engineRef.current?.advanceEndlessFloor();
+  }, []);
 
   const handleEnhanceSlot = useCallback((slot: EquipSlot, times: 1 | 5) => {
     engineRef.current?.enhanceSlot(slot, times);
@@ -190,6 +243,7 @@ export function App() {
   const handleRestartDungeon = useCallback(() => {
     setIsEquipmentOpen(false);
     setActiveTownTab(null);
+    setIsSettingsOpen(false);
     engineRef.current?.restartDungeon();
   }, []);
 
@@ -229,8 +283,47 @@ export function App() {
     engineRef.current?.setAutoFilterRarity(rarity);
   }, []);
 
-  const handleSpawnTestLootBurst = useCallback(() => {
-    engineRef.current?.spawnTestLootBurst();
+  const handleToggleAudioMute = useCallback(() => {
+    engineRef.current?.toggleAudioMute();
+  }, []);
+
+  const handleSetAudioMuted = useCallback((muted: boolean) => {
+    engineRef.current?.setAudioMuted(muted);
+  }, []);
+
+  const handleSetAudioVolume = useCallback((vol: number) => {
+    engineRef.current?.setAudioVolume(vol);
+  }, []);
+
+  const handleTestAudio = useCallback(() => {
+    engineRef.current?.testAudio();
+  }, []);
+
+  const handleSetVfxQualityMode = useCallback((mode: VfxQualityOverride) => {
+    setVfxQualityMode(mode);
+    engineRef.current?.setVfxQualityMode(mode);
+  }, []);
+
+  const handleManualSave = useCallback(() => {
+    return engineRef.current?.saveNow() ?? false;
+  }, []);
+
+  const handleExportSaveCode = useCallback(() => {
+    return engineRef.current?.exportSaveCode() ?? '';
+  }, []);
+
+  const handleImportSaveCode = useCallback((code: string) => {
+    return (
+      engineRef.current?.importSaveCode(code) ?? {
+        ok: false,
+        error: '游戏引擎尚未就绪',
+      }
+    );
+  }, []);
+
+  const handleResetSave = useCallback(() => {
+    setBlindBoxReveal(null);
+    engineRef.current?.resetSaveData();
   }, []);
 
   return (
@@ -255,15 +348,19 @@ export function App() {
         </div>
       )}
 
-      {/* Throttled ~10Hz Combat & Town HUD Overlay */}
+      {/* Throttled ~10Hz Combat, Town & Endless Abyss HUD Overlay */}
       {snapshot && (
         <HudOverlay
           snapshot={snapshot}
           isEquipmentOpen={anyModalOpen}
           nearbyTownStation={nearbyTownStation}
+          audioMuted={audioMuted}
+          onToggleAudioMute={handleToggleAudioMute}
+          onOpenSettings={handleOpenSettings}
           onToggleEquipment={handleToggleEquipment}
           onOpenTownTab={handleOpenTownTab}
           onEnterTown={handleEnterTown}
+          onAdvanceEndlessFloor={handleAdvanceEndlessFloor}
           onToggleAutoAttack={handleToggleAutoAttack}
           onToggleAutoSkillQ={handleToggleAutoSkillQ}
           onRestartDungeon={handleRestartDungeon}
@@ -271,7 +368,6 @@ export function App() {
           onTriggerWeaponSkill={handleTriggerWeaponSkill}
           onTriggerAwakening={handleTriggerAwakening}
           onQuickEquip={handleEquipItem}
-          onSpawnTestLootBurst={handleSpawnTestLootBurst}
         />
       )}
 
@@ -293,7 +389,7 @@ export function App() {
         />
       )}
 
-      {/* Safe Town Hub Modals (Portal, Blacksmith, 10x Blind Box, Shard Altar, 4-Stage Dragon) */}
+      {/* Safe Town Hub Modals (5-Chapter & Endless Portal, Blacksmith, 10x Blind Box, Shard Altar, 4-Stage Dragon) */}
       {snapshot && (
         <TownModals
           activeTab={activeTownTab}
@@ -303,6 +399,7 @@ export function App() {
           onSelectTab={handleOpenTownTab}
           onClose={handleCloseTownModal}
           onEnterDungeon={handleEnterDungeon}
+          onEnterEndless={handleEnterEndless}
           onEnhanceSlot={handleEnhanceSlot}
           onOpenBlindBox={handleOpenBlindBox}
           onDismissBlindBoxReveal={handleDismissBlindBoxReveal}
@@ -310,6 +407,27 @@ export function App() {
           onFeedDragonJunk={handleFeedDragonJunk}
           onEquipItem={handleEquipItem}
           onEquipBestAll={handleEquipBestAll}
+        />
+      )}
+
+      {/* Settings, Web Audio Synth, VFX Quality & Save Code Import/Export Modal */}
+      {snapshot && (
+        <SettingsSaveModal
+          isOpen={isSettingsOpen}
+          audioMuted={audioMuted}
+          audioVolume={audioVolume}
+          vfxQualityMode={vfxQualityMode}
+          currentVfxQuality={snapshot.perf.vfxQuality}
+          lastSavedAt={lastSavedAt}
+          onClose={handleCloseSettings}
+          onSetMuted={handleSetAudioMuted}
+          onSetVolume={handleSetAudioVolume}
+          onTestAudio={handleTestAudio}
+          onSetVfxQualityMode={handleSetVfxQualityMode}
+          onManualSave={handleManualSave}
+          onExportSaveCode={handleExportSaveCode}
+          onImportSaveCode={handleImportSaveCode}
+          onResetSave={handleResetSave}
         />
       )}
     </div>

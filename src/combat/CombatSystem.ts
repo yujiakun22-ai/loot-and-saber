@@ -1,6 +1,7 @@
 import {
   AWAKENING_MAX_ENERGY,
   CHAPTER_CONFIG,
+  CHAPTER_ORDER,
   DARKGOLD_SET_META,
   DIFFICULTY_CONFIG,
   DODGE_COOLDOWN_SEC,
@@ -20,10 +21,13 @@ import {
 } from '../config/constants';
 import {
   DARKGOLD_SET_DEFINITIONS,
+  DARKGOLD_SET_ORDER,
   DRAGON_STAGE_SPECS,
   calculatePlayerStats,
+  computePowerScore,
   craftDarkGoldSetPiece,
   createDefaultEnhancements,
+  createEmptyLoadout,
   createStarterInventory,
   createStarterLoadout,
   generateItem,
@@ -47,6 +51,7 @@ import type {
   DungeonChapterId,
   DungeonRoom,
   EnemyEntity,
+  EnemyType,
   EquipSlot,
   EquipmentLoadout,
   FootprintEffectKind,
@@ -61,6 +66,7 @@ import type {
   RarityTier,
   RoomDirection,
   RoomType,
+  SaveData,
   SlotEnhancements,
   UiSnapshot,
   Vec2,
@@ -85,8 +91,10 @@ import {
   TOWN_STATIONS,
   createEnemyEntity,
   createTownTrainingDummy,
-  generatePhase1Dungeon,
+  generateChapterDungeon,
+  generateEndlessFloor,
   generateTownRoom,
+  spawnEndlessWaveEnemies,
   spawnWaveEnemies,
   type TownStationId,
   type TownStationPoint,
@@ -145,6 +153,20 @@ export interface Phase2DemoKitOptions {
   shards?: number;
   fillAwakening?: boolean;
   equipSet?: boolean;
+}
+
+export interface Phase3DebugStateOptions {
+  unlockAllChapters?: boolean;
+  unlockedChapters?: DungeonChapterId[];
+  highestEndlessFloor?: number;
+  chapterId?: DungeonChapterId;
+  difficulty?: DifficultyId;
+  endlessFloor?: number;
+  teleportToRoomType?: RoomType;
+  gold?: number;
+  dust?: number;
+  shards?: number;
+  chapterSigils?: Partial<Record<DungeonChapterId, number>>;
 }
 
 export type CombatEvent =
@@ -211,6 +233,13 @@ export type CombatEvent =
       kind: FootprintEffectKind;
     }
   | {
+      type: 'loot_dropped';
+      kind: LootDropKind;
+      rarity: RarityTier;
+      x: number;
+      y: number;
+    }
+  | {
       type: 'epic_drop_flash';
       color: number;
       rarity: RarityTier;
@@ -257,6 +286,28 @@ export type CombatEvent =
       type: 'slot_enhanced';
       slot: EquipSlot;
       newLevel: number;
+    }
+  | {
+      type: 'chest_opened';
+      x: number;
+      y: number;
+      roomId: string;
+    }
+  | {
+      type: 'boss_spawned';
+      bossName: string;
+      bossType: EnemyType;
+      floor?: number;
+    }
+  | {
+      type: 'chapter_unlocked';
+      chapterId: DungeonChapterId | 'endless';
+      label: string;
+    }
+  | {
+      type: 'endless_floor_cleared';
+      floor: number;
+      highestFloor: number;
     }
   | {
       type: 'screen_shake';
@@ -328,10 +379,12 @@ interface DpsLedgerEntry {
   damage: number;
 }
 
+const SAVE_SCHEMA_VERSION = 1;
 const WALL_MARGIN = 64;
 const PLAYER_RADIUS = 20;
 const LOOT_GRAVITY = 940;
 const DOOR_TRIGGER_RADIUS = 62;
+const TREASURE_CHEST_TRIGGER_RADIUS = 105;
 
 let nextEntitySeq = 1;
 function makeUid(prefix: string): string {
@@ -378,9 +431,18 @@ function getEntryPosition(room: DungeonRoom, fromDir: RoomDirection): Vec2 {
   }
 }
 
+function cloneItem(item: ItemInstance): ItemInstance {
+  return {
+    ...item,
+    affixes: item.affixes.map((a) => ({ ...a })),
+    visual: { ...item.visual },
+  };
+}
+
 /**
- * Pure TypeScript 60FPS ARPG Combat, Town Hub, 6 Dark Gold Sets, 4-Stage Dragon Pet,
- * Loot & Room Progression Engine. Zero PixiJS or DOM dependencies.
+ * Pure TypeScript 60FPS ARPG Combat, Town Hub, 5 Themed Chapters, Endless Abyss,
+ * 6 Dark Gold Sets, 4-Stage Dragon Pet & Save Serialization Engine.
+ * Zero PixiJS or DOM dependencies.
  */
 export class CombatSimulation {
   private mode: GameMode = 'town';
@@ -388,14 +450,8 @@ export class CombatSimulation {
   private chapterId: DungeonChapterId = 'ch1_goblin_mine';
   private difficulty: DifficultyId = 'normal';
   private endlessFloor = 1;
-  private highestEndlessFloor = 1;
-  private unlockedChapters: DungeonChapterId[] = [
-    'ch1_goblin_mine',
-    'ch2_undead_crypt',
-    'ch3_thunder_volcano',
-    'ch4_astral_ruins',
-    'ch5_dragon_sanctum',
-  ];
+  private highestEndlessFloor = 0;
+  private unlockedChapters: DungeonChapterId[] = ['ch1_goblin_mine'];
 
   // Equipment, inventory & economy
   private equipment: EquipmentLoadout = createStarterLoadout();
@@ -479,7 +535,7 @@ export class CombatSimulation {
     autoLootRadius: DRAGON_STAGE_SPECS[1].autoLootRadius,
   };
 
-  // Dungeon / Town rooms, entities & event queue
+  // Dungeon / Town / Endless rooms, entities & event queue
   private rooms: DungeonRoom[] = [];
   private currentRoomIndex = 0;
   private roomLootArchive = new Map<string, LootDropEntity[]>();
@@ -554,6 +610,13 @@ export class CombatSimulation {
     return { ...this.dragonPet };
   }
 
+  public isEndlessUnlocked(): boolean {
+    return (
+      (this.chapterSigils.ch5_dragon_sanctum ?? 0) > 0 ||
+      this.highestEndlessFloor > 0
+    );
+  }
+
   public getNearbyTownStation(
     customStations: readonly TownStationPoint[] = TOWN_STATIONS,
   ): TownStationId | null {
@@ -603,7 +666,182 @@ export class CombatSimulation {
   }
 
   /* ==========================================================================
-   * SCENE TRANSITIONS: SAFE TOWN HUB <-> DUNGEON
+   * SAVE SERIALIZATION (EXPORT / LOAD / RESET)
+   * ========================================================================== */
+
+  public exportSaveData(): SaveData {
+    const equipmentCopy = createEmptyLoadout();
+    for (let i = 0; i < EQUIP_SLOTS.length; i++) {
+      const slot = EQUIP_SLOTS[i];
+      const item = this.equipment[slot];
+      equipmentCopy[slot] = item ? cloneItem(item) : null;
+    }
+
+    const enhancementsCopy = createDefaultEnhancements();
+    for (let i = 0; i < EQUIP_SLOTS.length; i++) {
+      const slot = EQUIP_SLOTS[i];
+      enhancementsCopy[slot] = Math.max(0, Math.floor(this.enhancements[slot] ?? 0));
+    }
+
+    return {
+      version: SAVE_SCHEMA_VERSION,
+      savedAt: Date.now(),
+      gold: Math.max(0, Math.round(this.gold)),
+      dust: Math.max(0, Math.round(this.dust)),
+      darkGoldShards: Math.max(0, Math.round(this.darkGoldShards)),
+      chapterSigils: { ...this.chapterSigils },
+      gamblePity: clamp(Math.round(this.gamblePity), 0, 100),
+      highestEndlessFloor: Math.max(0, Math.round(this.highestEndlessFloor)),
+      unlockedChapters: [...this.unlockedChapters],
+      autoAttackEnabled: this.autoAttackEnabled,
+      autoSkillQEnabled: this.autoSkillQEnabled,
+      autoFilterRarity: this.autoFilterRarity,
+      equipment: equipmentCopy,
+      enhancements: enhancementsCopy,
+      inventory: this.inventory.slice(0, INVENTORY_CAPACITY).map(cloneItem),
+      dragonPet: {
+        stage: this.dragonPet.stage,
+        level: this.dragonPet.level,
+        xp: Math.round(this.dragonPet.xp),
+        xpToNext: Math.max(10, Math.round(this.dragonPet.xpToNext)),
+        name: this.dragonPet.name,
+      },
+    };
+  }
+
+  public loadSaveData(save: SaveData): void {
+    this.gold = Math.max(0, Math.round(Number(save.gold) || 0));
+    this.dust = Math.max(0, Math.round(Number(save.dust) || 0));
+    this.darkGoldShards = Math.max(0, Math.round(Number(save.darkGoldShards) || 0));
+    this.gamblePity = clamp(Math.round(Number(save.gamblePity) || 0), 0, 100);
+    this.highestEndlessFloor = Math.max(
+      0,
+      Math.round(Number(save.highestEndlessFloor) || 0),
+    );
+    this.chapterSigils = {};
+    if (save.chapterSigils && typeof save.chapterSigils === 'object') {
+      for (let i = 0; i < CHAPTER_ORDER.length; i++) {
+        const ch = CHAPTER_ORDER[i];
+        const val = Number(save.chapterSigils[ch] ?? 0);
+        if (val > 0) this.chapterSigils[ch] = Math.round(val);
+      }
+    }
+
+    const validUnlocked = new Set<DungeonChapterId>(['ch1_goblin_mine']);
+    if (Array.isArray(save.unlockedChapters)) {
+      for (let i = 0; i < save.unlockedChapters.length; i++) {
+        const ch = save.unlockedChapters[i];
+        if (CHAPTER_ORDER.includes(ch)) {
+          validUnlocked.add(ch);
+        }
+      }
+    }
+    this.unlockedChapters = CHAPTER_ORDER.filter((ch) => validUnlocked.has(ch));
+
+    this.autoAttackEnabled =
+      typeof save.autoAttackEnabled === 'boolean' ? save.autoAttackEnabled : true;
+    this.autoSkillQEnabled =
+      typeof save.autoSkillQEnabled === 'boolean' ? save.autoSkillQEnabled : false;
+    this.autoFilterRarity =
+      save.autoFilterRarity && RARITY_ORDER.includes(save.autoFilterRarity)
+        ? save.autoFilterRarity
+        : null;
+
+    // Hydrate equipment & enhancements cleanly
+    const nextEquip = createEmptyLoadout();
+    const nextEnh = createDefaultEnhancements();
+    for (let i = 0; i < EQUIP_SLOTS.length; i++) {
+      const slot = EQUIP_SLOTS[i];
+      const loadedItem = save.equipment?.[slot] ?? null;
+      if (loadedItem && loadedItem.uid && loadedItem.visual) {
+        const cloned = cloneItem(loadedItem);
+        cloned.powerScore = computePowerScore(cloned);
+        nextEquip[slot] = cloned;
+      }
+      nextEnh[slot] = Math.max(0, Math.floor(Number(save.enhancements?.[slot] ?? 0)));
+    }
+    this.equipment = nextEquip;
+    this.enhancements = nextEnh;
+
+    // Hydrate inventory
+    const loadedBag: ItemInstance[] = [];
+    if (Array.isArray(save.inventory)) {
+      for (let i = 0; i < Math.min(save.inventory.length, INVENTORY_CAPACITY); i++) {
+        const it = save.inventory[i];
+        if (it && it.uid && it.visual) {
+          const cloned = cloneItem(it);
+          cloned.powerScore = computePowerScore(cloned);
+          loadedBag.push(cloned);
+        }
+      }
+    }
+    this.inventory = loadedBag;
+
+    // Hydrate 4-stage Dragon Pet
+    const rawStage = Number(save.dragonPet?.stage ?? 1);
+    const stage: DragonStage =
+      rawStage >= 4 ? 4 : rawStage === 3 ? 3 : rawStage === 2 ? 2 : 1;
+    const spec = DRAGON_STAGE_SPECS[stage];
+    this.dragonPet = {
+      stage,
+      name: save.dragonPet?.name || spec.name,
+      level: Math.max(spec.requiredLevel, Math.floor(Number(save.dragonPet?.level ?? 1))),
+      xp: Math.max(0, Math.round(Number(save.dragonPet?.xp ?? 0))),
+      xpToNext: Math.max(50, Math.round(Number(save.dragonPet?.xpToNext ?? 100))),
+      x: TOWN_HERO_SPAWN.x - 58,
+      y: TOWN_HERO_SPAWN.y - 40,
+      targetLootId: null,
+      breathCooldown: spec.breathCooldown,
+      breathTimer: 2.4,
+      magicFindBonus: spec.magicFindBonus,
+      damageAuraBonus: spec.damageAuraBonus,
+      autoLootRadius: spec.autoLootRadius,
+    };
+
+    this.chapterId = this.unlockedChapters[0] ?? 'ch1_goblin_mine';
+    this.enterTown(true);
+    this.pushBanner('存档已成功加载，欢迎回到龙窟广场！', 'orange');
+  }
+
+  public resetSaveData(): void {
+    this.chapterId = 'ch1_goblin_mine';
+    this.difficulty = 'normal';
+    this.endlessFloor = 1;
+    this.highestEndlessFloor = 0;
+    this.unlockedChapters = ['ch1_goblin_mine'];
+    this.equipment = createStarterLoadout();
+    this.enhancements = createDefaultEnhancements();
+    this.inventory = createStarterInventory();
+    this.gold = 480;
+    this.dust = 30;
+    this.darkGoldShards = 4;
+    this.chapterSigils = {};
+    this.gamblePity = 0;
+    this.autoAttackEnabled = true;
+    this.autoSkillQEnabled = false;
+    this.autoFilterRarity = null;
+    this.awakeningEnergy = 55;
+    this.dragonPet = {
+      stage: 1,
+      name: DRAGON_STAGE_SPECS[1].name,
+      level: 1,
+      xp: 0,
+      xpToNext: 100,
+      x: TOWN_HERO_SPAWN.x - 58,
+      y: TOWN_HERO_SPAWN.y - 40,
+      targetLootId: null,
+      breathCooldown: DRAGON_STAGE_SPECS[1].breathCooldown,
+      breathTimer: 2.6,
+      magicFindBonus: DRAGON_STAGE_SPECS[1].magicFindBonus,
+      damageAuraBonus: DRAGON_STAGE_SPECS[1].damageAuraBonus,
+      autoLootRadius: DRAGON_STAGE_SPECS[1].autoLootRadius,
+    };
+    this.enterTown(true);
+    this.pushBanner('已重置为全新冒险存档！', 'blue');
+  }
+
+  /* ==========================================================================
+   * SCENE TRANSITIONS: SAFE TOWN HUB <-> 5 CHAPTER DUNGEONS <-> ENDLESS ABYSS
    * ========================================================================== */
 
   public setPaused(paused: boolean): void {
@@ -622,12 +860,8 @@ export class CombatSimulation {
     this.autoFilterRarity = rarity;
   }
 
-  /**
-   * Returns safely to Town Plaza while preserving 100% of equipment, inventory,
-   * enhancements, gold, dust, darkgold shards, and dragon companion progression.
-   */
   public enterTown(isInitialBoot = false): void {
-    const wasDungeon = !isInitialBoot && this.mode !== 'town';
+    const wasCombat = !isInitialBoot && this.mode !== 'town';
     this.collectAllActiveLoot();
 
     this.mode = 'town';
@@ -662,7 +896,6 @@ export class CombatSimulation {
     this.dragonPet.x = this.playerX - 58;
     this.dragonPet.y = this.playerY - 40;
 
-    // Spawn the sturdy Dragon Training Dummy right in front of the hero for instant DPS & Ultimate testing!
     this.enemies = [createTownTrainingDummy()];
 
     const townRoom = this.rooms[0];
@@ -675,7 +908,7 @@ export class CombatSimulation {
     });
     this.emitLoadoutChanged();
 
-    if (wasDungeon) {
+    if (wasCombat) {
       this.pushBanner('安全返回主城，战利品 100% 保留！', 'orange');
     }
   }
@@ -688,7 +921,7 @@ export class CombatSimulation {
     this.chapterId = chapterId;
     this.difficulty = difficulty;
     this.mode = 'dungeon';
-    this.rooms = generatePhase1Dungeon(chapterId);
+    this.rooms = generateChapterDungeon(chapterId, difficulty);
     this.currentRoomIndex = 0;
     this.roomLootArchive.clear();
     this.enemies = [];
@@ -737,11 +970,103 @@ export class CombatSimulation {
     chapterId: DungeonChapterId = this.chapterId,
     difficulty: DifficultyId = this.difficulty,
   ): void {
-    this.enterDungeon(chapterId, difficulty);
+    if (this.mode === 'endless') {
+      this.enterEndless(1);
+    } else {
+      this.enterDungeon(chapterId, difficulty);
+    }
+  }
+
+  public enterEndless(startFloor = 1): void {
+    this.collectAllActiveLoot();
+    this.mode = 'endless';
+    this.endlessFloor = Math.max(1, Math.floor(startFloor));
+    this.roomLootArchive.clear();
+    this.projectiles = [];
+    this.lootDrops = [];
+    this.orbitHitTimers.clear();
+    this.dpsLedger = [];
+    this.peakDps = 0;
+    this.totalHits = 0;
+    this.runKills = 0;
+    this.runItemsFound = 0;
+    this.runGoldEarned = 0;
+    this.elapsedSec = 0;
+    this.secondsSinceHighDrop = 0;
+    this.bloodBladeStacks = 0;
+    this.whirlwindRemaining = 0;
+    this.bowBarrageRemaining = 0;
+    this.awakeningActive = false;
+    this.awakeningRemaining = 0;
+    this.activeAwakeningSetId = null;
+    this.awakeningEnergy = Math.max(this.awakeningEnergy, 60);
+    this.dodgeCooldown = 0;
+    this.dodgeTimer = 0;
+    this.weaponSkillCooldown = 0;
+    this.invulnerableTimer = 0.7;
+
+    this.stats = this.recomputeStats(true);
+    this.hp = this.stats.maxHp;
+    this.shield = this.maxShield;
+
+    this.loadEndlessArenaFloor(this.endlessFloor);
+    this.emitLoadoutChanged();
+  }
+
+  public advanceEndlessFloor(): void {
+    if (this.mode !== 'endless') {
+      this.enterEndless(1);
+      return;
+    }
+    this.collectAllActiveLoot();
+    this.endlessFloor += 1;
+    this.hp = Math.min(this.stats.maxHp, this.hp + Math.round(this.stats.maxHp * 0.35));
+    this.loadEndlessArenaFloor(this.endlessFloor);
+  }
+
+  private loadEndlessArenaFloor(floorNumber: number): void {
+    const arena = generateEndlessFloor(floorNumber);
+    this.rooms = [arena];
+    this.currentRoomIndex = 0;
+    this.projectiles = [];
+    this.enemies = [];
+    this.roomClearedElapsed = 0;
+    this.doorCooldown = 0.8;
+
+    this.playerX = arena.width * 0.5;
+    this.playerY = arena.height - 140;
+    this.facing = 1;
+    this.aimAngle = -Math.PI * 0.5;
+    this.dragonPet.x = this.playerX - 54;
+    this.dragonPet.y = this.playerY + 30;
+
+    arena.currentWave = 1;
+    this.enemies = spawnEndlessWaveEnemies(arena, 0, floorNumber, this.difficulty);
+
+    this.events.push({
+      type: 'room_changed',
+      roomId: arena.id,
+      roomIndex: arena.index,
+      roomType: 'endless_arena',
+      chapterId: 'ch5_dragon_sanctum',
+    });
+
+    const boss = this.enemies.find((e) => e.tier === 'boss');
+    if (boss) {
+      this.events.push({
+        type: 'boss_spawned',
+        bossName: boss.name,
+        bossType: boss.type,
+        floor: floorNumber,
+      });
+      this.pushBanner(`🌌 无尽深渊 B${floorNumber}F · 跨界领主【${boss.name}】降临！`, 'red');
+    } else {
+      this.pushBanner(`🌌 无尽深渊 · 第 B${floorNumber} 层开始！`, 'purple');
+    }
   }
 
   /* ==========================================================================
-   * TOWN ECONOMY ACTIONS (Lossless Enhance, 10x Blind Box, Shard Altar, Dragon Feed)
+   * TOWN ECONOMY ACTIONS
    * ========================================================================== */
 
   public enhanceSlot(slot: EquipSlot, times: 1 | 5 = 1): EnhanceSlotResult {
@@ -790,7 +1115,7 @@ export class CombatSimulation {
     count: 1 | 10,
     targetSlot: EquipSlot | null = null,
   ): BlindBoxRollResult | null {
-    const ilvl = CHAPTER_CONFIG[this.chapterId].baseItemLevel + 4;
+    const ilvl = this.getCurrentBaseItemLevel() + 4;
     const cost = getBlindBoxCost(count, targetSlot, ilvl);
     if (this.gold < cost.gold) {
       return null;
@@ -850,7 +1175,7 @@ export class CombatSimulation {
     if (this.darkGoldShards < cost.shards || this.gold < cost.gold) {
       return null;
     }
-    const ilvl = CHAPTER_CONFIG[this.chapterId].baseItemLevel + 6;
+    const ilvl = this.getCurrentBaseItemLevel() + 6;
     const crafted = craftDarkGoldSetPiece(setId, slot, ilvl);
     if (!crafted) return null;
 
@@ -925,11 +1250,10 @@ export class CombatSimulation {
     };
   }
 
-  /**
-   * Clean deterministic helper intended ONLY for automated QA bridges (`window.__DRAGON_VAULT_QA__`)
-   * so all 6 full Dark Gold sets, Stage 4 Dragon evolution, blind boxes, and Awakening Ultimates
-   * can be verified reliably without adding cheat buttons to player UI.
-   */
+  /* ==========================================================================
+   * DETERMINISTIC QA HELPERS (EXPOSED ONLY FOR AUTOMATED QA BRIDGE)
+   * ========================================================================== */
+
   public debugGrantPhase2DemoKit(opts: Phase2DemoKitOptions = {}): void {
     if (opts.gold !== undefined) this.gold = Math.max(this.gold, opts.gold);
     if (opts.dust !== undefined) this.dust = Math.max(this.dust, opts.dust);
@@ -939,7 +1263,7 @@ export class CombatSimulation {
 
     if (opts.setId) {
       const def = DARKGOLD_SET_DEFINITIONS[opts.setId];
-      const ilvl = CHAPTER_CONFIG[this.chapterId].baseItemLevel + 8;
+      const ilvl = this.getCurrentBaseItemLevel() + 8;
       for (let i = 0; i < def.slots.length; i++) {
         const slot = def.slots[i];
         const piece = craftDarkGoldSetPiece(opts.setId, slot, ilvl);
@@ -982,6 +1306,49 @@ export class CombatSimulation {
     this.hp = this.stats.maxHp;
     this.shield = this.maxShield;
     this.emitLoadoutChanged();
+  }
+
+  public debugSetPhase3State(opts: Phase3DebugStateOptions = {}): void {
+    if (opts.gold !== undefined) this.gold = Math.max(0, Math.round(opts.gold));
+    if (opts.dust !== undefined) this.dust = Math.max(0, Math.round(opts.dust));
+    if (opts.shards !== undefined) {
+      this.darkGoldShards = Math.max(0, Math.round(opts.shards));
+    }
+    if (opts.chapterSigils) {
+      this.chapterSigils = { ...this.chapterSigils, ...opts.chapterSigils };
+    }
+    if (opts.unlockAllChapters) {
+      this.unlockedChapters = [...CHAPTER_ORDER];
+      this.chapterSigils.ch5_dragon_sanctum = Math.max(
+        1,
+        this.chapterSigils.ch5_dragon_sanctum ?? 0,
+      );
+    } else if (opts.unlockedChapters) {
+      const set = new Set<DungeonChapterId>(['ch1_goblin_mine', ...opts.unlockedChapters]);
+      this.unlockedChapters = CHAPTER_ORDER.filter((c) => set.has(c));
+    }
+    if (opts.highestEndlessFloor !== undefined) {
+      this.highestEndlessFloor = Math.max(0, Math.floor(opts.highestEndlessFloor));
+    }
+    if (opts.difficulty) {
+      this.difficulty = opts.difficulty;
+    }
+
+    if (opts.endlessFloor !== undefined) {
+      this.enterEndless(opts.endlessFloor);
+      return;
+    }
+
+    if (opts.chapterId) {
+      this.enterDungeon(opts.chapterId, opts.difficulty ?? this.difficulty);
+    }
+
+    if (opts.teleportToRoomType && this.mode === 'dungeon') {
+      const idx = this.rooms.findIndex((r) => r.type === opts.teleportToRoomType);
+      if (idx !== -1) {
+        this.enterRoom(idx, 'west', false);
+      }
+    }
   }
 
   /* ==========================================================================
@@ -1098,7 +1465,7 @@ export class CombatSimulation {
   }
 
   public spawnTestLootBurst(): void {
-    const ilvl = CHAPTER_CONFIG[this.chapterId].baseItemLevel + 4;
+    const ilvl = this.getCurrentBaseItemLevel() + 4;
     const showcaseSlots: {
       rarity: RarityTier;
       slot?: EquipSlot;
@@ -1491,7 +1858,6 @@ export class CombatSimulation {
     this.activeAwakeningSetId = primarySet;
     this.invulnerableTimer = Math.max(this.invulnerableTimer, duration);
 
-    // Emit BOTH general burst & dedicated Phase 2 Set Awakening Ultimate VFX!
     this.events.push({
       type: 'awakening_burst',
       x: this.playerX,
@@ -1545,7 +1911,6 @@ export class CombatSimulation {
       this.secondsSinceHighDrop += dt;
     }
 
-    // Tick cooldowns & timers
     this.attackTimer = Math.max(0, this.attackTimer - dt);
     this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt);
     this.weaponSkillCooldown = Math.max(0, this.weaponSkillCooldown - dt);
@@ -1565,7 +1930,6 @@ export class CombatSimulation {
       }
     }
 
-    // Astral Saber 4pc: regenerating holographic energy absorption shield every 5s
     const astralCount = this.getSetPieceCount('astral_saber');
     if (astralCount >= 4) {
       this.maxShield = Math.round(this.stats.maxHp * 0.28);
@@ -1579,7 +1943,6 @@ export class CombatSimulation {
       this.shield = 0;
     }
 
-    // Celestial Lotus 5pc: periodic 8-way penetrating sword wheel!
     if (this.getSetPieceCount('celestial_lotus') >= 5 && this.enemies.length > 0) {
       this.lotusWheelTimer -= dt;
       if (this.lotusWheelTimer <= 0) {
@@ -1605,39 +1968,23 @@ export class CombatSimulation {
       }
     }
 
-    // Expire old banners (> 5.5s)
     const nowMs = Date.now();
     if (this.recentBanners.length > 0) {
       this.recentBanners = this.recentBanners.filter((b) => nowMs - b.timestamp < 5500);
     }
 
-    // Trim DPS ledger window (> 4s)
     while (this.dpsLedger.length > 0 && this.elapsedSec - this.dpsLedger[0].time > 4.0) {
       this.dpsLedger.shift();
     }
 
-    // 1. Player movement & footprints
     this.updatePlayerMovement(dt, input);
-
-    // 2. Ongoing skills (doublesaber whirlwind, bow barrage, 6 Dark Gold set awakening ultimates)
     this.updateActiveSkills(dt, input);
-
-    // 3. Auto & manual basic attack + optional Auto-Q
     this.updatePlayerCombat(input);
-
-    // 4. Orbiting swords affix & 5pc Astral Saber laser bits
     this.updateOrbitSwords(dt);
-
-    // 5. Projectiles (player, bouncing astral waves & enemy)
     this.updateProjectiles(dt);
-
-    // 6. Enemies AI, training dummy regen, boss multi-phase telegraphs
     this.updateEnemies(dt);
-
-    // 7. 4-Stage Dragon Companion Pet & loot drops (parabolic arc + magnetic auto-pickup)
     this.updateDragonPetAndLoot(dt);
 
-    // 8. Room waves, treasure chest opening & open door transitions (dungeon only)
     if (this.mode !== 'town') {
       this.updateRoomProgression(dt);
     }
@@ -1817,7 +2164,6 @@ export class CombatSimulation {
     const room = this.getCurrentRoom();
 
     if (setId === 'dragon_sovereign') {
-      // 【真龙降临·灭世龙息】: colossal sweeping dragonfire cone beam + molten meteors
       const breathArc = 72 * DEG_TO_RAD;
       const breathReach = 580;
       for (let i = 0; i < alive.length; i++) {
@@ -1862,7 +2208,6 @@ export class CombatSimulation {
     }
 
     if (setId === 'astral_saber') {
-      // 【超新星·光子剑阵】: radial neon crossing laser waves + sky laser impacts
       for (let i = 0; i < 6; i++) {
         const ang = (i / 6) * TWO_PI + this.elapsedSec * 1.7;
         this.spawnPlayerProjectile({
@@ -1898,7 +2243,6 @@ export class CombatSimulation {
     }
 
     if (setId === 'celestial_lotus') {
-      // 【万剑归宗·九天剑雨】: torrent of homing jade-gold flying swords + lotus explosions
       for (let i = 0; i < 10; i++) {
         const ang = (i / 10) * TWO_PI + this.elapsedSec;
         this.spawnPlayerProjectile({
@@ -1920,7 +2264,6 @@ export class CombatSimulation {
     }
 
     if (setId === 'asgard_thunder') {
-      // 【雷神审判】: massive sky thunderbolts + multi-target chain lightning + stun
       this.triggerChainLightningFrom(this.playerX, this.playerY, baseHit * 1.55, 8);
       for (let i = 0; i < 3; i++) {
         const target = alive.length > 0 ? pickRandom(alive) : null;
@@ -1945,7 +2288,6 @@ export class CombatSimulation {
     }
 
     if (setId === 'abyss_reaper') {
-      // 【死神领域】: rapid crimson-violet phantom slash explosions across screen + drain heal
       const strikeCount = Math.max(2, Math.min(4, alive.length));
       for (let i = 0; i < strikeCount; i++) {
         const foe = alive.length > 0 ? pickRandom(alive) : null;
@@ -1981,7 +2323,6 @@ export class CombatSimulation {
     }
 
     if (setId === 'greed_dragon') {
-      // 【黄金龙王暴富雨】: golden meteors + real coin fountains bursting across the arena!
       for (let i = 0; i < 3; i++) {
         const foe = alive.length > 0 ? pickRandom(alive) : null;
         const mx = foe ? foe.x + randRange(-30, 30) : this.playerX + randRange(-240, 240);
@@ -2012,7 +2353,6 @@ export class CombatSimulation {
       return;
     }
 
-    // Universal Hyperblade Overdrive (when no Dark Gold Set Awakening unlocked yet)
     for (let i = 0; i < 4; i++) {
       const ang = this.aimAngle + (i * Math.PI) / 2;
       this.spawnPlayerProjectile({
@@ -2094,7 +2434,6 @@ export class CombatSimulation {
 
     this.performWeaponAttack(arch, attackAngle, reach, swingDuration, scale, false);
 
-    // Trigger affix: `sword_wave` (every 3rd attack fires full-screen piercing crescent/laser wave)
     const wavePotency = this.stats.activeAffixEffects.sword_wave ?? 0;
     if (wavePotency > 0 && this.attackCounter % 3 === 0) {
       this.spawnPlayerProjectile({
@@ -2112,7 +2451,6 @@ export class CombatSimulation {
       });
     }
 
-    // Astral Saber 3pc: splits 2 fast bouncing neon laser waves on attack!
     if (this.getSetPieceCount('astral_saber') >= 3) {
       const offsets = [-0.24, 0.24];
       for (let i = 0; i < offsets.length; i++) {
@@ -2134,7 +2472,6 @@ export class CombatSimulation {
       }
     }
 
-    // Dragon Sovereign 3pc: fan flame wave on every swing
     if (this.getSetPieceCount('dragon_sovereign') >= 3) {
       this.spawnPlayerProjectile({
         x: this.playerX + Math.cos(attackAngle) * 28,
@@ -2151,7 +2488,6 @@ export class CombatSimulation {
       });
     }
 
-    // Celestial Lotus 2pc: bonus homing flying swords (3pc adds lotus blast radius!)
     const lotusCount = this.getSetPieceCount('celestial_lotus');
     if (lotusCount >= 2) {
       for (let i = 0; i < 2; i++) {
@@ -2173,7 +2509,6 @@ export class CombatSimulation {
       }
     }
 
-    // Trigger affix: `afterimage` (30% chance golden phantom extra strike!)
     const afterimagePotency = this.stats.activeAffixEffects.afterimage ?? 0;
     if (
       afterimagePotency > 0 &&
@@ -2371,7 +2706,7 @@ export class CombatSimulation {
   }
 
   /* ==========================================================================
-   * ORBIT SWORDS & PROJECTILES (WITH WALL-BOUNCING SUPPORT)
+   * ORBIT SWORDS & PROJECTILES
    * ========================================================================== */
 
   private updateOrbitSwords(dt: number): void {
@@ -2518,7 +2853,6 @@ export class CombatSimulation {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
 
-      // Wall bounce support for Astral Saber 3pc laser waves!
       const hitHoriz = p.x < 24 || p.x > room.width - 24;
       const hitVert = p.y < 24 || p.y > room.height - 24;
       if (hitHoriz || hitVert) {
@@ -2685,14 +3019,12 @@ export class CombatSimulation {
     enemy.hp -= finalDamage;
     enemy.hitFlashTimer = 0.11;
 
-    // Training dummy never dies; regenerates cleanly whenever it drops below 25% HP!
     if (enemy.tier === 'dummy') {
       if (enemy.hp < enemy.maxHp * 0.25) {
         enemy.hp = enemy.maxHp;
       }
     }
 
-    // Knockback (zero on dummy, reduced on bosses)
     if (opts?.knockback && opts.knockback > 0 && enemy.tier !== 'dummy') {
       const kbMult =
         enemy.tier === 'boss' ? 0.12 : enemy.tier === 'elite' ? 0.45 : 1.0;
@@ -2717,7 +3049,6 @@ export class CombatSimulation {
       );
     }
 
-    // DPS meter & awakening energy gain (extra brisk on Town Training Dummy for instant ultimate testing!)
     this.totalHits += 1;
     this.dpsLedger.push({ time: this.elapsedSec, damage: finalDamage });
     if (!this.awakeningActive) {
@@ -2775,7 +3106,6 @@ export class CombatSimulation {
       this.events.push({ type: 'hitstop', duration: HITSTOP_DURATION_SEC * 0.7 });
     }
 
-    // On-hit trigger affixes & Dark Gold Set crit procs
     if (opts?.allowTriggers !== false) {
       const lightningPotency = this.stats.activeAffixEffects.chain_lightning ?? 0;
       if (
@@ -2816,7 +3146,6 @@ export class CombatSimulation {
         );
       }
 
-      // Celestial Lotus 4pc: crits summon 3 extra jade phantom swords piercing target!
       if (
         isCrit &&
         this.getSetPieceCount('celestial_lotus') >= 4 &&
@@ -2824,7 +3153,8 @@ export class CombatSimulation {
       ) {
         this.icdLotusCrit = 0.45;
         for (let k = 0; k < 3; k++) {
-          const ang = angleBetween(this.playerX, this.playerY, enemy.x, enemy.y) + (k - 1) * 0.35;
+          const ang =
+            angleBetween(this.playerX, this.playerY, enemy.x, enemy.y) + (k - 1) * 0.35;
           this.spawnPlayerProjectile({
             x: this.playerX + Math.cos(ang) * 20,
             y: this.playerY + Math.sin(ang) * 20,
@@ -2842,7 +3172,6 @@ export class CombatSimulation {
         }
       }
 
-      // Abyss Reaper 3pc: crits trigger shadow phantom extra strike!
       if (
         isCrit &&
         this.getSetPieceCount('abyss_reaper') >= 3 &&
@@ -2971,7 +3300,48 @@ export class CombatSimulation {
       });
     }
 
+    // Chapter Boss kill immediately unlocks next chapter / Endless Abyss!
+    if (enemy.tier === 'boss' && this.mode === 'dungeon') {
+      this.handleChapterBossCleared();
+    }
+
     this.dropLootForEnemy(enemy);
+  }
+
+  private handleChapterBossCleared(): void {
+    const ch = this.chapterId;
+    this.chapterSigils[ch] = (this.chapterSigils[ch] ?? 0) + 1;
+    const chIdx = CHAPTER_ORDER.indexOf(ch);
+    const curMeta = CHAPTER_CONFIG[ch];
+
+    if (chIdx >= 0 && chIdx < CHAPTER_ORDER.length - 1) {
+      const nextCh = CHAPTER_ORDER[chIdx + 1];
+      if (!this.unlockedChapters.includes(nextCh)) {
+        this.unlockedChapters = CHAPTER_ORDER.filter(
+          (c) => this.unlockedChapters.includes(c) || c === nextCh,
+        );
+        const nextMeta = CHAPTER_CONFIG[nextCh];
+        this.events.push({
+          type: 'chapter_unlocked',
+          chapterId: nextCh,
+          label: nextMeta.name,
+        });
+        this.pushBanner(
+          `🎉 通关【${curMeta.name}】！已解锁下一章【${nextMeta.name}】！`,
+          'darkgold',
+        );
+      }
+    } else if (ch === 'ch5_dragon_sanctum') {
+      this.events.push({
+        type: 'chapter_unlocked',
+        chapterId: 'endless',
+        label: '无尽深渊塔',
+      });
+      this.pushBanner(
+        '🌌 通关【远古真龙圣殿】！终局模式【无尽深渊塔】已解锁！',
+        'darkgold',
+      );
+    }
   }
 
   /* ==========================================================================
@@ -2990,7 +3360,6 @@ export class CombatSimulation {
 
       if (e.hitFlashTimer > 0) e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
 
-      // Training dummy stays stationary and passively regens cleanly
       if (e.tier === 'dummy') {
         if (e.hp < e.maxHp) {
           e.hp = Math.min(e.maxHp, e.hp + Math.round(e.maxHp * 0.08 * dt));
@@ -3227,14 +3596,31 @@ export class CombatSimulation {
   }
 
   /* ==========================================================================
-   * LOOT DROPS, 4-STAGE DRAGON COMPANION & AUTO-PICKUP
+   * LOOT DROPS, TARGETED CHAPTER SETS, 4-STAGE DRAGON PET & AUTO-PICKUP
    * ========================================================================== */
+
+  private getCurrentBaseItemLevel(): number {
+    if (this.mode === 'endless') {
+      return 55 + this.endlessFloor * 2;
+    }
+    return CHAPTER_CONFIG[this.chapterId].baseItemLevel + this.currentRoomIndex * 2;
+  }
+
+  private pickDarkGoldSetForDrop(): DarkGoldSetId {
+    if (this.mode === 'endless') {
+      return pickRandom(DARKGOLD_SET_ORDER);
+    }
+    const targetSets = CHAPTER_CONFIG[this.chapterId].targetSets;
+    if (targetSets.length > 0 && Math.random() < 0.78) {
+      return pickRandom(targetSets);
+    }
+    return pickRandom(DARKGOLD_SET_ORDER);
+  }
 
   private dropLootForEnemy(enemy: EnemyEntity): void {
     const diffMeta = DIFFICULTY_CONFIG[this.difficulty];
     const ilvl =
-      CHAPTER_CONFIG[this.chapterId].baseItemLevel +
-      this.currentRoomIndex * 2 +
+      this.getCurrentBaseItemLevel() +
       (enemy.tier === 'boss' ? 4 : enemy.tier === 'elite' ? 2 : 0);
 
     const greedBonus = (this.stats.activeAffixEffects.greed_hand ?? 0) > 0;
@@ -3277,26 +3663,20 @@ export class CombatSimulation {
       const extraGreedDrops =
         this.getSetPieceCount('greed_dragon') >= 3 ? randInt(1, 3) : 0;
       const totalItems = randInt(10, 12) + extraGreedDrops;
-      const targetSets = CHAPTER_CONFIG[this.chapterId].targetSets;
 
       for (let i = 0; i < totalItems; i++) {
         const ang = (i / totalItems) * TWO_PI + randRange(-0.18, 0.18);
         let forcedRarity: RarityTier | undefined;
         let forcedSetId: DarkGoldSetId | undefined;
 
-        if (i === 0) {
+        if (i === 0 || (this.mode === 'endless' && i === 1)) {
           forcedRarity = 'darkgold';
-          forcedSetId = pickRandom([
-            ...targetSets,
-            'dragon_sovereign',
-            'astral_saber',
-            'celestial_lotus',
-          ]);
-        } else if (i === 1) {
+          forcedSetId = this.pickDarkGoldSetForDrop();
+        } else if (i <= 2) {
           forcedRarity = 'red';
-        } else if (i <= 4) {
+        } else if (i <= 5) {
           forcedRarity = 'orange';
-        } else if (i <= 7) {
+        } else if (i <= 8) {
           forcedRarity = 'purple';
         }
 
@@ -3320,6 +3700,13 @@ export class CombatSimulation {
         });
       }
 
+      const shardBase =
+        this.mode === 'endless'
+          ? 7 + Math.floor(this.endlessFloor / 5) * 2
+          : diffMeta.guaranteedDarkGoldShards
+            ? randInt(9, 14)
+            : randInt(5, 9);
+
       this.spawnLootDrop({
         kind: 'darkgold_shard',
         x: enemy.x,
@@ -3327,19 +3714,21 @@ export class CombatSimulation {
         vx: randRange(-90, 90),
         vy: randRange(-90, 90),
         rarity: 'darkgold',
-        amount: randInt(5, 9),
-      });
-      this.spawnLootDrop({
-        kind: 'chapter_sigil',
-        x: enemy.x,
-        y: enemy.y,
-        vx: randRange(-90, 90),
-        vy: randRange(-90, 90),
-        rarity: 'orange',
-        amount: 1,
+        amount: shardBase,
       });
 
-      // Stage 4 Astral Gold Dragon Pet bonus: spawns a glittering Dragon Treasure Chest!
+      if (this.mode === 'dungeon') {
+        this.spawnLootDrop({
+          kind: 'chapter_sigil',
+          x: enemy.x,
+          y: enemy.y,
+          vx: randRange(-90, 90),
+          vy: randRange(-90, 90),
+          rarity: 'orange',
+          amount: 1,
+        });
+      }
+
       if (this.dragonPet.stage >= 4) {
         this.spawnLootDrop({
           kind: 'dragon_chest',
@@ -3371,7 +3760,16 @@ export class CombatSimulation {
           difficultyMult: diffMeta.dropRateMultiplier * 1.45,
           minRarity: minR,
         });
-        if (RARITY_RANK[item.rarity] >= RARITY_RANK.purple) {
+        const finalItem =
+          item.rarity === 'darkgold'
+            ? generateItem({
+                itemLevel: ilvl,
+                rarity: 'darkgold',
+                setId: this.pickDarkGoldSetForDrop(),
+                magicFind: effectiveMf + 0.45,
+              })
+            : item;
+        if (RARITY_RANK[finalItem.rarity] >= RARITY_RANK.purple) {
           this.secondsSinceHighDrop = 0;
         }
         this.spawnLootDrop({
@@ -3380,8 +3778,20 @@ export class CombatSimulation {
           y: enemy.y,
           vx: Math.cos(ang) * randRange(80, 175),
           vy: Math.sin(ang) * randRange(70, 155),
-          rarity: item.rarity,
-          item,
+          rarity: finalItem.rarity,
+          item: finalItem,
+        });
+      }
+
+      if (diffMeta.guaranteedDarkGoldShards || this.mode === 'endless') {
+        this.spawnLootDrop({
+          kind: 'darkgold_shard',
+          x: enemy.x,
+          y: enemy.y,
+          vx: randRange(-75, 75),
+          vy: randRange(-75, 75),
+          rarity: 'darkgold',
+          amount: randInt(1, 3),
         });
       }
       return;
@@ -3390,12 +3800,21 @@ export class CombatSimulation {
     const pityTriggered = this.secondsSinceHighDrop >= 11.5;
     if (pityTriggered || Math.random() < 0.42) {
       const ang = randRange(0, TWO_PI);
-      const item = generateItem({
+      const rolled = generateItem({
         itemLevel: ilvl,
         magicFind: effectiveMf + (pityTriggered ? 0.55 : 0.15),
         difficultyMult: diffMeta.dropRateMultiplier * (pityTriggered ? 1.5 : 1.15),
         minRarity: pityTriggered ? 'purple' : 'white',
       });
+      const item =
+        rolled.rarity === 'darkgold'
+          ? generateItem({
+              itemLevel: ilvl,
+              rarity: 'darkgold',
+              setId: this.pickDarkGoldSetForDrop(),
+              magicFind: effectiveMf,
+            })
+          : rolled;
       if (RARITY_RANK[item.rarity] >= RARITY_RANK.purple) {
         this.secondsSinceHighDrop = 0;
       }
@@ -3460,6 +3879,14 @@ export class CombatSimulation {
 
     this.lootDrops.push(drop);
 
+    this.events.push({
+      type: 'loot_dropped',
+      kind: opts.kind,
+      rarity: opts.rarity,
+      x: opts.x,
+      y: opts.y,
+    });
+
     if (opts.kind === 'item' && opts.item && rCfg.epicDropCeremony) {
       this.events.push({
         type: 'epic_drop_flash',
@@ -3511,7 +3938,6 @@ export class CombatSimulation {
         }
       }
 
-      // Ensure every item arcs, lands, and shines its rarity light pillar on the floor before auto-vacuum!
       let minDisplaySec = 0.42;
       if (drop.kind === 'item') {
         const rank = RARITY_RANK[drop.rarity];
@@ -3561,7 +3987,6 @@ export class CombatSimulation {
       }
     }
 
-    // Companion dragon movement (swoops toward loot or hovers smoothly beside hero)
     this.dragonPet.targetLootId = targetLoot?.id ?? null;
     const desiredX = targetLoot
       ? targetLoot.x
@@ -3580,7 +4005,6 @@ export class CombatSimulation {
       this.dragonPet.y += (pdy / pDist) * step;
     }
 
-    // 4-Stage Evolving Dragon Breath Attack!
     this.dragonPet.breathTimer -= dt;
     if (this.dragonPet.breathTimer <= 0) {
       const range = this.dragonPet.stage >= 3 ? 420 : 340;
@@ -3623,7 +4047,6 @@ export class CombatSimulation {
         explosiveRadius: 65,
       });
     } else if (stage === 2) {
-      // Stage 2 Armored Wyvern: 75° flame cone sweep
       const coneRad = 75 * DEG_TO_RAD;
       for (let i = 0; i < this.enemies.length; i++) {
         const e = this.enemies[i];
@@ -3638,7 +4061,6 @@ export class CombatSimulation {
         }
       }
     } else if (stage === 3) {
-      // Stage 3 Blazing True Dragon: piercing dragonfire beam wave!
       this.spawnPlayerProjectile({
         x: sx,
         y: sy,
@@ -3654,7 +4076,6 @@ export class CombatSimulation {
         explosiveRadius: 80,
       });
     } else {
-      // Stage 4 Astral Gold Divine Dragon: colossal astral-gold beam + nova!
       this.spawnPlayerProjectile({
         x: sx,
         y: sy,
@@ -3771,12 +4192,13 @@ export class CombatSimulation {
 
     if (drop.kind === 'dragon_chest') {
       const count = drop.amount ?? 4;
-      const ilvl = CHAPTER_CONFIG[this.chapterId].baseItemLevel + 6;
+      const ilvl = this.getCurrentBaseItemLevel() + 6;
       for (let k = 0; k < count; k++) {
         const tier: RarityTier = k === 0 ? 'darkgold' : k === 1 ? 'red' : 'orange';
         const bonusItem = generateItem({
           itemLevel: ilvl,
           rarity: tier,
+          setId: tier === 'darkgold' ? this.pickDarkGoldSetForDrop() : undefined,
           magicFind: this.stats.magicFind + 0.5,
         });
         this.addItemToInventory(bonusItem);
@@ -3909,7 +4331,7 @@ export class CombatSimulation {
   }
 
   /* ==========================================================================
-   * ROOM WAVES, TREASURE CHEST & DOOR TRANSITIONS
+   * ROOM WAVES, TREASURE CHEST PROXIMITY, DOOR TRANSITIONS & ENDLESS ADVANCEMENT
    * ========================================================================== */
 
   private enterRoom(
@@ -3959,26 +4381,38 @@ export class CombatSimulation {
     if (room.type === 'boss' && !room.cleared) {
       const boss = this.enemies.find((e) => e.tier === 'boss');
       if (boss) {
+        this.events.push({
+          type: 'boss_spawned',
+          bossName: boss.name,
+          bossType: boss.type,
+        });
         this.pushBanner(`领主现身：【${boss.name}】！`, 'red');
       }
     } else if (room.type === 'treasure' && !room.chestOpened) {
-      this.pushBanner('发现隐藏秘宝室！击败盗宝哥布林开启黄金宝箱！', 'orange');
+      this.pushBanner('发现隐藏秘宝室！靠近中央黄金宝箱即可开启！', 'orange');
     }
   }
 
   private updateRoomProgression(dt: number): void {
     const room = this.getCurrentRoom();
 
+    // Treasure room: walking near center golden chest pops it open immediately!
+    if (room.type === 'treasure' && !room.chestOpened) {
+      const cx = room.width * 0.5;
+      const cy = room.height * 0.5;
+      if (dist(this.playerX, this.playerY, cx, cy) <= TREASURE_CHEST_TRIGGER_RADIUS) {
+        this.openTreasureChest(room);
+      }
+    }
+
     if (!room.cleared && this.enemies.length === 0) {
       if (room.currentWave < room.waveCount) {
         const nextWaveIdx = room.currentWave;
         room.currentWave += 1;
-        this.enemies = spawnWaveEnemies(
-          room,
-          nextWaveIdx,
-          this.chapterId,
-          this.difficulty,
-        );
+        this.enemies =
+          this.mode === 'endless'
+            ? spawnEndlessWaveEnemies(room, nextWaveIdx, this.endlessFloor, this.difficulty)
+            : spawnWaveEnemies(room, nextWaveIdx, this.chapterId, this.difficulty);
       } else {
         room.cleared = true;
         this.roomClearedElapsed = 0;
@@ -3986,7 +4420,20 @@ export class CombatSimulation {
         if (room.type === 'treasure' && !room.chestOpened) {
           this.openTreasureChest(room);
         } else if (room.type === 'boss') {
-          this.pushBanner('地牢通关！点击「安全回城」锻造强化或再战高难！', 'darkgold');
+          this.pushBanner('地牢通关！点击「安全回城」锻造强化或挑战下一章！', 'darkgold');
+        } else if (this.mode === 'endless') {
+          if (this.endlessFloor > this.highestEndlessFloor) {
+            this.highestEndlessFloor = this.endlessFloor;
+          }
+          this.events.push({
+            type: 'endless_floor_cleared',
+            floor: this.endlessFloor,
+            highestFloor: this.highestEndlessFloor,
+          });
+          this.pushBanner(
+            `⚡ B${this.endlessFloor}F 清剿完成！前往北方传送门进入 B${this.endlessFloor + 1}F！`,
+            'purple',
+          );
         }
       }
     }
@@ -4005,6 +4452,10 @@ export class CombatSimulation {
             dist(this.playerX, this.playerY, doorPos.x, doorPos.y) <=
             DOOR_TRIGGER_RADIUS
           ) {
+            if (this.mode === 'endless' && destId === 'next_floor') {
+              this.advanceEndlessFloor();
+              return;
+            }
             const destIdx = this.rooms.findIndex((r) => r.id === destId);
             if (destIdx !== -1) {
               this.enterRoom(destIdx, oppositeDirection(dir));
@@ -4020,14 +4471,20 @@ export class CombatSimulation {
     room.chestOpened = true;
     const cx = room.width * 0.5;
     const cy = room.height * 0.5;
-    const ilvl = CHAPTER_CONFIG[this.chapterId].baseItemLevel + 5;
+    const ilvl = this.getCurrentBaseItemLevel() + 5;
     const diffMeta = DIFFICULTY_CONFIG[this.difficulty];
 
+    this.events.push({
+      type: 'chest_opened',
+      x: cx,
+      y: cy,
+      roomId: room.id,
+    });
     this.events.push({
       type: 'explosion',
       x: cx,
       y: cy,
-      radius: 170,
+      radius: 175,
       color: 0xfbbf24,
     });
     this.events.push({ type: 'screen_shake', intensity: 10, duration: 0.3 });
@@ -4047,6 +4504,7 @@ export class CombatSimulation {
       const item = generateItem({
         itemLevel: ilvl,
         rarity: tier,
+        setId: tier === 'darkgold' ? this.pickDarkGoldSetForDrop() : undefined,
         magicFind: this.stats.magicFind + 0.5,
         difficultyMult: diffMeta.dropRateMultiplier * 1.5,
       });
@@ -4070,7 +4528,7 @@ export class CombatSimulation {
         vx: Math.cos(ang) * randRange(70, 180),
         vy: Math.sin(ang) * randRange(70, 180),
         rarity: 'white',
-        amount: randInt(45, 85),
+        amount: randInt(55, 95),
       });
     }
   }

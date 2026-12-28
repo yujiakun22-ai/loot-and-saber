@@ -70,6 +70,7 @@ export interface TownModalsProps {
   onSelectTab: (tab: TownModalTab) => void;
   onClose: () => void;
   onEnterDungeon: (chapterId: DungeonChapterId, difficulty: DifficultyId) => void;
+  onEnterEndless?: (startFloor?: number) => void;
   onEnhanceSlot: (slot: EquipSlot, times: 1 | 5) => void;
   onOpenBlindBox: (count: 1 | 10, targetSlot?: EquipSlot) => void;
   onDismissBlindBoxReveal: () => void;
@@ -204,6 +205,7 @@ export const TownModals: React.FC<TownModalsProps> = React.memo(
     onSelectTab,
     onClose,
     onEnterDungeon,
+    onEnterEndless,
     onEnhanceSlot,
     onOpenBlindBox,
     onDismissBlindBoxReveal,
@@ -232,9 +234,19 @@ export const TownModals: React.FC<TownModalsProps> = React.memo(
       }
     }, [activeTab]);
 
+    useEffect(() => {
+      if (!snapshot.unlockedChapters.includes(selectedChapter)) {
+        setSelectedChapter(snapshot.unlockedChapters[0] ?? 'ch1_goblin_mine');
+      }
+    }, [snapshot.unlockedChapters, selectedChapter]);
+
     if (!activeTab) {
       return null;
     }
+
+    const endlessUnlocked =
+      (snapshot.chapterSigils.ch5_dragon_sanctum ?? 0) > 0 ||
+      snapshot.highestEndlessFloor > 0;
 
     const chapterCfg = CHAPTER_CONFIG[selectedChapter];
     const currentItemLevel = CHAPTER_CONFIG[snapshot.chapterId].baseItemLevel;
@@ -340,22 +352,30 @@ export const TownModals: React.FC<TownModalsProps> = React.memo(
                   <div className="space-y-2">
                     {CHAPTER_ORDER.map((chId) => {
                       const ch = CHAPTER_CONFIG[chId];
-                      const selected = selectedChapter === chId;
+                      const unlocked = snapshot.unlockedChapters.includes(chId);
+                      const sigilCount = snapshot.chapterSigils[chId] ?? 0;
+                      const selected = selectedChapter === chId && unlocked;
                       return (
                         <button
                           key={chId}
                           type="button"
                           data-ui-interactive="true"
                           data-chapter-id={chId}
-                          onClick={() => setSelectedChapter(chId)}
-                          className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border p-3 text-left transition ${
-                            selected
-                              ? 'border-cyan-400/80 bg-gradient-to-r from-cyan-500/20 via-slate-900/90 to-amber-500/12 shadow-[0_0_18px_rgba(34,211,238,0.22)]'
-                              : 'border-slate-700/70 bg-slate-900/70 hover:border-slate-500'
+                          data-chapter-locked={!unlocked ? 'true' : 'false'}
+                          disabled={!unlocked}
+                          onClick={() => {
+                            if (unlocked) setSelectedChapter(chId);
+                          }}
+                          className={`flex w-full items-center justify-between gap-3 rounded-xl border p-3 text-left transition ${
+                            !unlocked
+                              ? 'cursor-not-allowed border-slate-800/80 bg-slate-950/65 opacity-60'
+                              : selected
+                                ? 'cursor-pointer border-cyan-400/80 bg-gradient-to-r from-cyan-500/20 via-slate-900/90 to-amber-500/12 shadow-[0_0_18px_rgba(34,211,238,0.22)]'
+                                : 'cursor-pointer border-slate-700/70 bg-slate-900/70 hover:border-slate-500'
                           }`}
                         >
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span
                                 className="rounded px-1.5 py-0.5 font-mono text-[10px] font-black"
                                 style={{
@@ -369,6 +389,11 @@ export const TownModals: React.FC<TownModalsProps> = React.memo(
                               <span className="text-[11px] text-slate-400">
                                 装备 Lv.{ch.baseItemLevel}+
                               </span>
+                              {sigilCount > 0 && (
+                                <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                                  ✓ 已通关 ({sigilCount}印记)
+                                </span>
+                              )}
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                               <span>领主 BOSS：{ch.bossName}</span>
@@ -384,11 +409,15 @@ export const TownModals: React.FC<TownModalsProps> = React.memo(
                               </span>
                             </div>
                           </div>
-                          {selected && (
+                          {!unlocked ? (
+                            <span className="shrink-0 rounded-full border border-slate-700 bg-slate-900 px-2.5 py-1 text-[10.5px] font-bold text-slate-400">
+                              🔒 通关第{ch.index - 1}章解锁
+                            </span>
+                          ) : selected ? (
                             <span className="shrink-0 rounded-full bg-cyan-400/20 px-2.5 py-1 text-[11px] font-black text-cyan-300">
                               已选
                             </span>
-                          )}
+                          ) : null}
                         </button>
                       );
                     })}
@@ -468,6 +497,65 @@ export const TownModals: React.FC<TownModalsProps> = React.memo(
                   >
                     ⚔️ 开启传送门 · 立即进入地下城割草！
                   </button>
+
+                  {/* Endless Abyss Endgame Tower Section */}
+                  <div
+                    data-testid="endless-abyss-panel"
+                    className={`rounded-xl border p-3.5 ${
+                      endlessUnlocked
+                        ? 'darkgold-glow border-violet-400/70 bg-gradient-to-r from-indigo-950/85 via-purple-950/75 to-amber-950/55'
+                        : 'border-slate-800 bg-slate-900/55 opacity-75'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-sm font-black text-violet-200">
+                        <span>🌌</span>
+                        <span>终局玩法 · 无尽深渊塔</span>
+                      </div>
+                      <span
+                        data-testid="highest-endless-badge"
+                        className="rounded-md bg-violet-500/25 px-2 py-0.5 font-mono text-[11px] font-black text-amber-200"
+                      >
+                        历史最高 B{snapshot.highestEndlessFloor}F
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-300">
+                      高密度跨界割草竞技房，每 5 层刷新跨界强化 BOSS，全暗金套装掉落池 + 更高词条上限！
+                    </p>
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <button
+                        type="button"
+                        data-ui-interactive="true"
+                        data-testid="launch-endless-btn"
+                        disabled={!endlessUnlocked || !onEnterEndless}
+                        onClick={() => onEnterEndless?.(1)}
+                        className={`flex-1 rounded-xl border py-2 text-xs font-black transition ${
+                          endlessUnlocked && onEnterEndless
+                            ? 'cursor-pointer border-violet-300/80 bg-gradient-to-r from-violet-500 via-fuchsia-500 to-amber-400 text-slate-950 shadow-[0_0_18px_rgba(167,139,250,0.45)] hover:brightness-110'
+                            : 'cursor-not-allowed border-slate-700 bg-slate-900 text-slate-500'
+                        }`}
+                      >
+                        {endlessUnlocked
+                          ? '🌌 挑战无尽深渊 (B1F)'
+                          : '🔒 通关第 5 章《远古真龙圣殿》解锁'}
+                      </button>
+                      {endlessUnlocked &&
+                        onEnterEndless &&
+                        snapshot.highestEndlessFloor >= 5 && (
+                          <button
+                            type="button"
+                            data-ui-interactive="true"
+                            data-testid="launch-endless-highest-btn"
+                            onClick={() =>
+                              onEnterEndless(Math.max(1, snapshot.highestEndlessFloor))
+                            }
+                            className="cursor-pointer rounded-xl border border-amber-400/70 bg-amber-500/20 px-3 py-2 text-xs font-extrabold text-amber-200 hover:bg-amber-500/35"
+                          >
+                            直达 B{snapshot.highestEndlessFloor}F
+                          </button>
+                        )}
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
