@@ -19,6 +19,12 @@ export interface GlowTextureAtlas {
   star: Texture;
   /** Pre-baked glowing crescent arc bloom for saber/blade slashes */
   slashGlow: Texture;
+  /** Ornate concentric rune circle for T5–T7 loot halos, boss telegraphs & sanctuary pads */
+  runeRing: Texture;
+  /** Sculpted incandescent ember mote for braziers, dragon breath & meteor showers */
+  ember: Texture;
+  /** Radial fractured ground scorch-crack decal for meteor, lava & thunder impacts */
+  impactCrack: Texture;
 }
 
 function makeCanvas(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -37,53 +43,78 @@ function buildSoftGlowTexture(): Texture {
   const half = size * 0.5;
   const [canvas, ctx] = makeCanvas(size, size);
 
+  // Smooth exponential-feel radial falloff with incandescent pinpoint core (never muddy)
   const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
   grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-  grad.addColorStop(0.16, 'rgba(255, 255, 255, 0.88)');
-  grad.addColorStop(0.36, 'rgba(255, 255, 255, 0.44)');
-  grad.addColorStop(0.64, 'rgba(255, 255, 255, 0.14)');
-  grad.addColorStop(0.86, 'rgba(255, 255, 255, 0.03)');
+  grad.addColorStop(0.09, 'rgba(255, 255, 255, 0.96)');
+  grad.addColorStop(0.2, 'rgba(255, 255, 255, 0.74)');
+  grad.addColorStop(0.36, 'rgba(255, 255, 255, 0.36)');
+  grad.addColorStop(0.56, 'rgba(255, 255, 255, 0.13)');
+  grad.addColorStop(0.78, 'rgba(255, 255, 255, 0.03)');
   grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
 
   ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Tight white-hot center pinpoint for crisp incandescent bloom
+  const core = ctx.createRadialGradient(half, half, 0, half, half, half * 0.24);
+  core.addColorStop(0.0, 'rgba(255, 255, 255, 0.95)');
+  core.addColorStop(0.5, 'rgba(255, 255, 255, 0.35)');
+  core.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = core;
   ctx.fillRect(0, 0, size, size);
 
   return Texture.from(canvas);
 }
 
 function buildSparkTexture(): Texture {
-  const width = 96;
-  const height = 40;
-  const cx = width * 0.5;
+  const width = 112;
+  const height = 44;
+  const cx = width * 0.56;
   const cy = height * 0.5;
   const [canvas, ctx] = makeCanvas(width, height);
 
-  // Soft outer streak bloom
+  // Feathered outer plasma wake
   ctx.save();
   ctx.translate(cx, cy);
   ctx.scale(1.0, height / width);
-  const outer = ctx.createRadialGradient(0, 0, 0, 0, 0, cx);
-  outer.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-  outer.addColorStop(0.28, 'rgba(255, 255, 255, 0.72)');
-  outer.addColorStop(0.62, 'rgba(255, 255, 255, 0.2)');
+  const outer = ctx.createRadialGradient(0, 0, 0, 0, 0, width * 0.54);
+  outer.addColorStop(0.0, 'rgba(255, 255, 255, 0.95)');
+  outer.addColorStop(0.24, 'rgba(255, 255, 255, 0.64)');
+  outer.addColorStop(0.55, 'rgba(255, 255, 255, 0.16)');
   outer.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
   ctx.fillStyle = outer;
   ctx.beginPath();
-  ctx.arc(0, 0, cx, 0, Math.PI * 2);
+  ctx.arc(0, 0, width * 0.54, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
-  // Sharp bright diamond core
-  const coreGrad = ctx.createLinearGradient(6, cy, width - 6, cy);
-  coreGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
-  coreGrad.addColorStop(0.35, 'rgba(255, 255, 255, 0.92)');
-  coreGrad.addColorStop(0.55, 'rgba(255, 255, 255, 1.0)');
-  coreGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
-  ctx.fillStyle = coreGrad;
+  // Aerodynamic spearhead blade streak (longer trailing tail, sharp hot nose along +X)
+  const midGrad = ctx.createLinearGradient(4, cy, width - 4, cy);
+  midGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+  midGrad.addColorStop(0.32, 'rgba(255, 255, 255, 0.72)');
+  midGrad.addColorStop(0.68, 'rgba(255, 255, 255, 1.0)');
+  midGrad.addColorStop(0.92, 'rgba(255, 255, 255, 0.9)');
+  midGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = midGrad;
   ctx.beginPath();
-  ctx.moveTo(6, cy);
-  ctx.quadraticCurveTo(cx, cy - 6, width - 6, cy);
-  ctx.quadraticCurveTo(cx, cy + 6, 6, cy);
+  ctx.moveTo(4, cy);
+  ctx.quadraticCurveTo(cx + 8, cy - 6.5, width - 4, cy);
+  ctx.quadraticCurveTo(cx + 8, cy + 6.5, 4, cy);
+  ctx.closePath();
+  ctx.fill();
+
+  // Razor incandescent inner needle
+  const hotGrad = ctx.createLinearGradient(width * 0.25, cy, width - 5, cy);
+  hotGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+  hotGrad.addColorStop(0.55, 'rgba(255, 255, 255, 1.0)');
+  hotGrad.addColorStop(0.88, 'rgba(255, 255, 255, 1.0)');
+  hotGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = hotGrad;
+  ctx.beginPath();
+  ctx.moveTo(width * 0.25, cy);
+  ctx.quadraticCurveTo(cx + 10, cy - 2.4, width - 5, cy);
+  ctx.quadraticCurveTo(cx + 10, cy + 2.4, width * 0.25, cy);
   ctx.closePath();
   ctx.fill();
 
@@ -91,49 +122,61 @@ function buildSparkTexture(): Texture {
 }
 
 function buildBeamGradTexture(): Texture {
-  const width = 64;
+  const width = 80;
   const height = 256;
   const [canvas, ctx] = makeCanvas(width, height);
 
-  // Draw horizontal column profile first
+  // Razor-crisp column profile: feathered outer skirt + tight incandescent center spine
   const horiz = ctx.createLinearGradient(0, 0, width, 0);
   horiz.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
-  horiz.addColorStop(0.18, 'rgba(255, 255, 255, 0.22)');
-  horiz.addColorStop(0.36, 'rgba(255, 255, 255, 0.72)');
+  horiz.addColorStop(0.14, 'rgba(255, 255, 255, 0.1)');
+  horiz.addColorStop(0.3, 'rgba(255, 255, 255, 0.36)');
+  horiz.addColorStop(0.43, 'rgba(255, 255, 255, 0.86)');
   horiz.addColorStop(0.5, 'rgba(255, 255, 255, 1.0)');
-  horiz.addColorStop(0.64, 'rgba(255, 255, 255, 0.72)');
-  horiz.addColorStop(0.82, 'rgba(255, 255, 255, 0.22)');
+  horiz.addColorStop(0.57, 'rgba(255, 255, 255, 0.86)');
+  horiz.addColorStop(0.7, 'rgba(255, 255, 255, 0.36)');
+  horiz.addColorStop(0.86, 'rgba(255, 255, 255, 0.1)');
   horiz.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
   ctx.fillStyle = horiz;
   ctx.fillRect(0, 0, width, height);
 
-  // Multiply vertical alpha envelope (bright grounded base tapering smoothly to sky)
+  // Multiply vertical alpha envelope (blazing grounded base tapering smoothly into sky)
   ctx.globalCompositeOperation = 'destination-in';
   const vert = ctx.createLinearGradient(0, 0, 0, height);
   vert.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
-  vert.addColorStop(0.16, 'rgba(255, 255, 255, 0.25)');
-  vert.addColorStop(0.45, 'rgba(255, 255, 255, 0.72)');
-  vert.addColorStop(0.84, 'rgba(255, 255, 255, 1.0)');
-  vert.addColorStop(0.95, 'rgba(255, 255, 255, 0.95)');
+  vert.addColorStop(0.12, 'rgba(255, 255, 255, 0.18)');
+  vert.addColorStop(0.38, 'rgba(255, 255, 255, 0.62)');
+  vert.addColorStop(0.76, 'rgba(255, 255, 255, 0.96)');
+  vert.addColorStop(0.92, 'rgba(255, 255, 255, 1.0)');
+  vert.addColorStop(0.985, 'rgba(255, 255, 255, 0.85)');
   vert.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
   ctx.fillStyle = vert;
   ctx.fillRect(0, 0, width, height);
 
-  // Add subtle hot base flare near bottom center
+  // Add concentrated radiant ground-contact flare + sharp center laser filament
   ctx.globalCompositeOperation = 'source-over';
   const baseGlow = ctx.createRadialGradient(
     width * 0.5,
-    height * 0.92,
-    2,
+    height * 0.94,
+    1,
     width * 0.5,
-    height * 0.92,
-    width * 0.45,
+    height * 0.94,
+    width * 0.46,
   );
-  baseGlow.addColorStop(0.0, 'rgba(255, 255, 255, 0.85)');
-  baseGlow.addColorStop(0.5, 'rgba(255, 255, 255, 0.25)');
+  baseGlow.addColorStop(0.0, 'rgba(255, 255, 255, 0.98)');
+  baseGlow.addColorStop(0.32, 'rgba(255, 255, 255, 0.52)');
+  baseGlow.addColorStop(0.7, 'rgba(255, 255, 255, 0.12)');
   baseGlow.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
   ctx.fillStyle = baseGlow;
-  ctx.fillRect(0, height * 0.7, width, height * 0.3);
+  ctx.fillRect(0, height * 0.72, width, height * 0.28);
+
+  const spineGrad = ctx.createLinearGradient(0, height * 0.08, 0, height * 0.98);
+  spineGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+  spineGrad.addColorStop(0.35, 'rgba(255, 255, 255, 0.45)');
+  spineGrad.addColorStop(0.88, 'rgba(255, 255, 255, 0.92)');
+  spineGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = spineGrad;
+  ctx.fillRect(width * 0.5 - 2.2, height * 0.08, 4.4, height * 0.9);
 
   return Texture.from(canvas);
 }
@@ -143,13 +186,15 @@ function buildRingGlowTexture(): Texture {
   const half = size * 0.5;
   const [canvas, ctx] = makeCanvas(size, size);
 
+  // Crisp luminous ring crest with clean inner hollow & silky outer bloom
   const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
   grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
-  grad.addColorStop(0.56, 'rgba(255, 255, 255, 0.0)');
-  grad.addColorStop(0.7, 'rgba(255, 255, 255, 0.36)');
-  grad.addColorStop(0.79, 'rgba(255, 255, 255, 1.0)');
-  grad.addColorStop(0.85, 'rgba(255, 255, 255, 0.72)');
-  grad.addColorStop(0.93, 'rgba(255, 255, 255, 0.18)');
+  grad.addColorStop(0.58, 'rgba(255, 255, 255, 0.0)');
+  grad.addColorStop(0.7, 'rgba(255, 255, 255, 0.24)');
+  grad.addColorStop(0.785, 'rgba(255, 255, 255, 0.94)');
+  grad.addColorStop(0.815, 'rgba(255, 255, 255, 1.0)');
+  grad.addColorStop(0.855, 'rgba(255, 255, 255, 0.62)');
+  grad.addColorStop(0.93, 'rgba(255, 255, 255, 0.14)');
   grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
 
   ctx.fillStyle = grad;
@@ -163,25 +208,28 @@ function buildStarTexture(): Texture {
   const half = size * 0.5;
   const [canvas, ctx] = makeCanvas(size, size);
 
-  // Soft center bloom
-  const halo = ctx.createRadialGradient(half, half, 0, half, half, half * 0.72);
+  // Tight incandescent core halo
+  const halo = ctx.createRadialGradient(half, half, 0, half, half, half * 0.66);
   halo.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-  halo.addColorStop(0.22, 'rgba(255, 255, 255, 0.65)');
-  halo.addColorStop(0.55, 'rgba(255, 255, 255, 0.14)');
+  halo.addColorStop(0.14, 'rgba(255, 255, 255, 0.88)');
+  halo.addColorStop(0.32, 'rgba(255, 255, 255, 0.34)');
+  halo.addColorStop(0.62, 'rgba(255, 255, 255, 0.06)');
   halo.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
   ctx.fillStyle = halo;
   ctx.fillRect(0, 0, size, size);
 
-  // Crisp 4-point primary rays + subtle diagonal rays
+  // Razor-sharp multi-pass star-flare spikes
   const drawRay = (angle: number, len: number, thick: number, alpha: number) => {
     ctx.save();
     ctx.translate(half, half);
     ctx.rotate(angle);
     const g = ctx.createLinearGradient(-len, 0, len, 0);
     g.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
-    g.addColorStop(0.42, `rgba(255, 255, 255, ${alpha * 0.85})`);
+    g.addColorStop(0.36, `rgba(255, 255, 255, ${alpha * 0.55})`);
+    g.addColorStop(0.47, `rgba(255, 255, 255, ${alpha})`);
     g.addColorStop(0.5, `rgba(255, 255, 255, ${alpha})`);
-    g.addColorStop(0.58, `rgba(255, 255, 255, ${alpha * 0.85})`);
+    g.addColorStop(0.53, `rgba(255, 255, 255, ${alpha})`);
+    g.addColorStop(0.64, `rgba(255, 255, 255, ${alpha * 0.55})`);
     g.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
     ctx.fillStyle = g;
     ctx.beginPath();
@@ -193,10 +241,15 @@ function buildStarTexture(): Texture {
     ctx.restore();
   };
 
-  drawRay(0, half * 0.94, 4.5, 1.0);
-  drawRay(Math.PI * 0.5, half * 0.94, 4.5, 1.0);
-  drawRay(Math.PI * 0.25, half * 0.52, 2.4, 0.55);
-  drawRay(-Math.PI * 0.25, half * 0.52, 2.4, 0.55);
+  // Soft bloom skirts behind primary spikes
+  drawRay(0, half * 0.95, 5.2, 0.42);
+  drawRay(Math.PI * 0.5, half * 0.95, 5.2, 0.42);
+  // Crisp primary needle flares
+  drawRay(0, half * 0.96, 2.2, 1.0);
+  drawRay(Math.PI * 0.5, half * 0.96, 2.2, 1.0);
+  // Delicate diagonal gem-glint flares
+  drawRay(Math.PI * 0.25, half * 0.58, 1.8, 0.65);
+  drawRay(-Math.PI * 0.25, half * 0.58, 1.8, 0.65);
 
   return Texture.from(canvas);
 }
@@ -206,15 +259,16 @@ function buildSlashGlowTexture(): Texture {
   const half = size * 0.5;
   const [canvas, ctx] = makeCanvas(size, size);
 
-  // Layered feathered crescent arc centered around angle 0 (+X)
+  // Volumetric sweeping crescent arc centered around +X with lead-edge bias & feathered wake
   const layers = [
-    { outerR: 72, innerR: 40, spread: 1.24, alpha: 0.22 },
-    { outerR: 70, innerR: 48, spread: 1.15, alpha: 0.45 },
-    { outerR: 68, innerR: 56, spread: 1.05, alpha: 0.82 },
-    { outerR: 67, innerR: 62, spread: 0.92, alpha: 1.0 },
+    { outerR: 75, innerR: 30, spread: 1.32, alpha: 0.14, leadBias: 0.42 },
+    { outerR: 73, innerR: 40, spread: 1.24, alpha: 0.28, leadBias: 0.45 },
+    { outerR: 70.5, innerR: 50, spread: 1.14, alpha: 0.56, leadBias: 0.5 },
+    { outerR: 69, innerR: 58, spread: 1.02, alpha: 0.88, leadBias: 0.55 },
+    { outerR: 68.5, innerR: 64.2, spread: 0.9, alpha: 1.0, leadBias: 0.6 },
   ];
 
-  const steps = 28;
+  const steps = 36;
   for (const layer of layers) {
     ctx.beginPath();
     for (let i = 0; i <= steps; i++) {
@@ -228,17 +282,225 @@ function buildSlashGlowTexture(): Texture {
     for (let i = steps; i >= 0; i--) {
       const t = i / steps;
       const a = -layer.spread + t * layer.spread * 2;
-      // Taper inner radius toward outer edge at tips for razor crescent silhouette
       const tipFactor = Math.sin(t * Math.PI);
-      const r = layer.outerR - (layer.outerR - layer.innerR) * Math.pow(tipFactor, 0.65);
-      const x = half + Math.cos(a) * r;
-      const y = half + Math.sin(a) * r;
-      ctx.lineTo(x, y);
+      const directional = 1 - layer.leadBias + layer.leadBias * t;
+      const thick = (layer.outerR - layer.innerR) * Math.pow(tipFactor, 0.58) * directional;
+      const r = layer.outerR - thick;
+      ctx.lineTo(half + Math.cos(a) * r, half + Math.sin(a) * r);
     }
     ctx.closePath();
     ctx.fillStyle = `rgba(255, 255, 255, ${layer.alpha})`;
     ctx.fill();
   }
+
+  // Hot leading-edge specular rim streak for blazing sword cleave energy
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.arc(half, half, 67.8, -0.78, 0.88);
+  ctx.stroke();
+
+  // Inner kinetic energy wisp lines following the swing wake
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(half, half, 55, -0.92, 0.68);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(half, half, 45, -0.82, 0.44);
+  ctx.stroke();
+  ctx.restore();
+
+  return Texture.from(canvas);
+}
+
+function buildRuneRingTexture(): Texture {
+  const size = 160;
+  const half = size * 0.5;
+  const [canvas, ctx] = makeCanvas(size, size);
+
+  // Subtle luminous halo along the ring band
+  const band = ctx.createRadialGradient(half, half, half * 0.5, half, half, half);
+  band.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+  band.addColorStop(0.42, 'rgba(255, 255, 255, 0.22)');
+  band.addColorStop(0.68, 'rgba(255, 255, 255, 0.42)');
+  band.addColorStop(0.84, 'rgba(255, 255, 255, 0.14)');
+  band.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = band;
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.save();
+  ctx.translate(half, half);
+
+  // Outer engraved rim & inner arcane ring
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.arc(0, 0, 67, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.68)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(0, 0, 54, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Subtle inscribed octagram star lines
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.lineWidth = 1.3;
+  for (let pass = 0; pass < 2; pass++) {
+    ctx.beginPath();
+    for (let i = 0; i <= 4; i++) {
+      const a = pass * (Math.PI * 0.25) + (i * Math.PI) * 0.5;
+      const x = Math.cos(a) * 53;
+      const y = Math.sin(a) * 53;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  // 8 cardinal diamond rune sigils + 16 fine notch ticks between outer and inner ring
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    ctx.save();
+    ctx.rotate(a);
+    if (i % 2 === 0) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.beginPath();
+      ctx.moveTo(60.5, -4.4);
+      ctx.lineTo(65.5, 0);
+      ctx.lineTo(60.5, 4.4);
+      ctx.lineTo(55.5, 0);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.62)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(56.5, 0);
+      ctx.lineTo(64.5, 0);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  ctx.restore();
+  return Texture.from(canvas);
+}
+
+function buildEmberTexture(): Texture {
+  const size = 64;
+  const half = size * 0.5;
+  const [canvas, ctx] = makeCanvas(size, size);
+
+  // Soft fiery aura
+  const halo = ctx.createRadialGradient(half, half, 0, half, half, half * 0.92);
+  halo.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  halo.addColorStop(0.24, 'rgba(255, 255, 255, 0.72)');
+  halo.addColorStop(0.55, 'rgba(255, 255, 255, 0.22)');
+  halo.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, size, size);
+
+  // Sculpted hot molten diamond-teardrop cinder aligned along +X
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.98)';
+  ctx.beginPath();
+  ctx.moveTo(half + 15, half);
+  ctx.quadraticCurveTo(half + 4, half - 7.5, half - 14, half);
+  ctx.quadraticCurveTo(half + 4, half + 7.5, half + 15, half);
+  ctx.closePath();
+  ctx.fill();
+
+  return Texture.from(canvas);
+}
+
+function buildImpactCrackTexture(): Texture {
+  const size = 160;
+  const half = size * 0.5;
+  const [canvas, ctx] = makeCanvas(size, size);
+
+  // Scorched incandescent impact hub
+  const centerGlow = ctx.createRadialGradient(half, half, 0, half, half, half * 0.56);
+  centerGlow.addColorStop(0.0, 'rgba(255, 255, 255, 0.95)');
+  centerGlow.addColorStop(0.25, 'rgba(255, 255, 255, 0.52)');
+  centerGlow.addColorStop(0.65, 'rgba(255, 255, 255, 0.1)');
+  centerGlow.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = centerGlow;
+  ctx.fillRect(0, 0, size, size);
+
+  // 7 deterministic jagged molten radial fissure veins with secondary forks
+  const cracks: Array<{ angle: number; len: number; bend1: number; bend2: number; forkSide: number }> = [
+    { angle: 0.12, len: 68, bend1: 7, bend2: -6, forkSide: 1 },
+    { angle: 1.05, len: 62, bend1: -6, bend2: 5, forkSide: -1 },
+    { angle: 1.92, len: 70, bend1: 8, bend2: -5, forkSide: 1 },
+    { angle: 2.84, len: 64, bend1: -7, bend2: 6, forkSide: -1 },
+    { angle: 3.76, len: 69, bend1: 6, bend2: -7, forkSide: 1 },
+    { angle: 4.68, len: 60, bend1: -5, bend2: 5, forkSide: -1 },
+    { angle: 5.52, len: 66, bend1: 7, bend2: -4, forkSide: 1 },
+  ];
+
+  const traceCracks = () => {
+    ctx.beginPath();
+    for (const c of cracks) {
+      const ca = Math.cos(c.angle);
+      const sa = Math.sin(c.angle);
+      const nx = -sa;
+      const ny = ca;
+      const p1x = half + ca * (c.len * 0.34) + nx * c.bend1;
+      const p1y = half + sa * (c.len * 0.34) + ny * c.bend1;
+      const p2x = half + ca * (c.len * 0.68) + nx * c.bend2;
+      const p2y = half + sa * (c.len * 0.68) + ny * c.bend2;
+      const p3x = half + ca * c.len;
+      const p3y = half + sa * c.len;
+
+      ctx.moveTo(half, half);
+      ctx.lineTo(p1x, p1y);
+      ctx.lineTo(p2x, p2y);
+      ctx.lineTo(p3x, p3y);
+
+      // Fork branch mid-way
+      const fx = p1x + (ca * 0.72 + nx * c.forkSide * 0.68) * (c.len * 0.36);
+      const fy = p1y + (sa * 0.72 + ny * c.forkSide * 0.68) * (c.len * 0.36);
+      ctx.moveTo(p1x, p1y);
+      ctx.lineTo(fx, fy);
+    }
+  };
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Soft molten outer glow around fissures
+  traceCracks();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+  ctx.lineWidth = 7.5;
+  ctx.stroke();
+
+  // Saturated inner magma ridge
+  traceCracks();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+  ctx.lineWidth = 3.2;
+  ctx.stroke();
+
+  // Razor incandescent white fissure core
+  traceCracks();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 1.0)';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+  ctx.restore();
+
+  // Fade outer rim smoothly so cracks never touch canvas edge
+  ctx.globalCompositeOperation = 'destination-in';
+  const mask = ctx.createRadialGradient(half, half, half * 0.48, half, half, half);
+  mask.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  mask.addColorStop(0.75, 'rgba(255, 255, 255, 0.85)');
+  mask.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = mask;
+  ctx.fillRect(0, 0, size, size);
 
   return Texture.from(canvas);
 }
@@ -255,6 +517,9 @@ export function createGlowTextureAtlas(): GlowTextureAtlas {
     ringGlow: buildRingGlowTexture(),
     star: buildStarTexture(),
     slashGlow: buildSlashGlowTexture(),
+    runeRing: buildRuneRingTexture(),
+    ember: buildEmberTexture(),
+    impactCrack: buildImpactCrackTexture(),
   };
 }
 
@@ -266,4 +531,7 @@ export function destroyGlowTextureAtlas(atlas: GlowTextureAtlas): void {
   atlas.ringGlow.destroy(true);
   atlas.star.destroy(true);
   atlas.slashGlow.destroy(true);
+  atlas.runeRing.destroy(true);
+  atlas.ember.destroy(true);
+  atlas.impactCrack.destroy(true);
 }

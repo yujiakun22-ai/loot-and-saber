@@ -17,3 +17,18 @@ export type {
 export { SettingsSaveModal } from './SettingsSaveModal';
 export type { SettingsSaveModalProps, VfxQualityMode } from './SettingsSaveModal';
 export { ItemIconSvg, itemToIconProps, getRarityCardStyle, ROOM_TYPE_LABELS } from './itemVisuals';
+export {
+  GildedIcon,
+  GildedCornerOrnament,
+  GildedPanel,
+  GildedButton,
+  GildedDivider,
+} from './gildedChrome';
+export type {
+  GildedIconName,
+  GildedIconProps,
+  GildedCornerOrnamentProps,
+  GildedPanelProps,
+  GildedButtonProps,
+  GildedDividerProps,
+} from './gildedChrome';

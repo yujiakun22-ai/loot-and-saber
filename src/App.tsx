@@ -17,6 +17,9 @@ import type {
 } from './types';
 import {
   EquipmentModal,
+  GildedDivider,
+  GildedIcon,
+  GildedPanel,
   HudOverlay,
   SettingsSaveModal,
   TownModals,
@@ -327,7 +330,7 @@ export function App() {
   }, []);
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#090b12]">
+    <div className="relative h-full w-full overflow-hidden bg-[#0c0908]">
       {/* PixiJS v8 WebGL Viewport Mount Target */}
       <div
         id="game-canvas-host"
@@ -337,14 +340,24 @@ export function App() {
 
       {/* Brief Startup Loading Overlay until PixiJS initial snapshot arrives */}
       {!snapshot && (
-        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-[#090b12]/90">
-          <div className="flex flex-col items-center gap-3 rounded-2xl border border-amber-500/35 bg-slate-950/90 px-8 py-6 text-center shadow-2xl">
-            <div className="h-8 w-8 animate-spin rounded-full border-2 border-amber-400 border-t-transparent" />
-            <h1 className="bg-gradient-to-r from-amber-200 via-amber-400 to-cyan-300 bg-clip-text text-xl font-black tracking-wide text-transparent">
+        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-[radial-gradient(circle_at_50%_45%,rgba(46,24,12,0.55)_0%,rgba(11,8,7,0.96)_72%)]">
+          <GildedPanel
+            variant="modal"
+            ornateCorners
+            className="flex w-[360px] max-w-[90vw] flex-col items-center gap-3 px-8 py-7 text-center"
+          >
+            <div className="relative flex h-14 w-14 items-center justify-center rounded-full border border-[#d6a954]/70 bg-[#1a110c] shadow-[0_0_24px_rgba(245,158,11,0.32)]">
+              <div className="absolute inset-0 animate-spin rounded-full border-2 border-[#f7de9a]/80 border-t-transparent border-r-transparent" />
+              <GildedIcon name="dragon" className="h-7 w-7" glow />
+            </div>
+            <h1 className="gilded-title bg-gradient-to-b from-[#fff4cf] via-[#e4b65c] to-[#a66d22] bg-clip-text text-xl font-black text-transparent">
               龙窟光刃：跨界打宝录
             </h1>
-            <p className="text-xs text-slate-400">正在点亮安全主城、随行小龙与光剑引擎...</p>
-          </div>
+            <GildedDivider className="w-44" />
+            <p className="text-xs tracking-wide text-[#c5b08d]">
+              正在点亮暗黑铸金圣殿、随行神龙与光刃引擎...
+            </p>
+          </GildedPanel>
         </div>
       )}
 
