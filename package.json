@@ -1,0 +1,27 @@
+{
+  "name": "dragon-lair-lightsaber",
+  "private": true,
+  "version": "0.1.0",
+  "description": "《龙窟光刃：跨界打宝录》 - Web/HTML5 ARPG with real-time 6-slot Paper Doll, 7-tier loot beams & crossover Dark Gold sets",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "pixi.js": "^8.8.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.0.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0"
+  }
+}
